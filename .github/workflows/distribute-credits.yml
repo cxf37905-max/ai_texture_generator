@@ -1,15 +1,30 @@
-# Run credit distribution directly (no API) to avoid timeout with large user counts.
-# Schedule: daily at 00:10 UTC; can also be triggered manually.
+# 每天检查积分，也支持手动执行只读验证。
 name: Distribute Credits
 
 on:
   schedule:
     - cron: '10 0 * * *'
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: '只检查数据库和套餐配置，不发放或清理积分'
+        type: boolean
+        default: true
 
 jobs:
   distribute:
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+      NEXT_PUBLIC_PAYMENT_PROVIDER: ${{ vars.NEXT_PUBLIC_PAYMENT_PROVIDER }}
+      NEXT_PUBLIC_DODO_PRODUCT_STARTER_MONTHLY: ${{ vars.NEXT_PUBLIC_DODO_PRODUCT_STARTER_MONTHLY }}
+      NEXT_PUBLIC_DODO_PRODUCT_STARTER_YEARLY: ${{ vars.NEXT_PUBLIC_DODO_PRODUCT_STARTER_YEARLY }}
+      NEXT_PUBLIC_DODO_PRODUCT_CREATOR_MONTHLY: ${{ vars.NEXT_PUBLIC_DODO_PRODUCT_CREATOR_MONTHLY }}
+      NEXT_PUBLIC_DODO_PRODUCT_CREATOR_YEARLY: ${{ vars.NEXT_PUBLIC_DODO_PRODUCT_CREATOR_YEARLY }}
+      NEXT_PUBLIC_DODO_PRODUCT_STUDIO_MONTHLY: ${{ vars.NEXT_PUBLIC_DODO_PRODUCT_STUDIO_MONTHLY }}
+      NEXT_PUBLIC_DODO_PRODUCT_STUDIO_YEARLY: ${{ vars.NEXT_PUBLIC_DODO_PRODUCT_STUDIO_YEARLY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -20,15 +35,16 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'pnpm'
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify credit configuration
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only }}
+        run: pnpm exec tsx scripts/verify-credit-distribution.ts
+
       - name: Run credit distribution
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_only }}
         run: pnpm run distribute-credits

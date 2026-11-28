@@ -1,4 +1,4 @@
-import { PaymentTypes, PlanIntervals } from '@/payment/types';
+import { PaymentTypes, PlanIntervals, type PricePlan } from '@/payment/types';
 import type { PaymentConfig, WebsiteConfig } from '@/types';
 
 const paymentPriceIds: Record<
@@ -57,6 +57,12 @@ const paymentPriceIds: Record<
       process.env.NEXT_PUBLIC_WAFFO_PRODUCT_CREDITS_ENTERPRISE ?? '',
   },
   dodo: {
+    starterMonthly: process.env.NEXT_PUBLIC_DODO_PRODUCT_STARTER_MONTHLY ?? '',
+    starterYearly: process.env.NEXT_PUBLIC_DODO_PRODUCT_STARTER_YEARLY ?? '',
+    creatorMonthly: process.env.NEXT_PUBLIC_DODO_PRODUCT_CREATOR_MONTHLY ?? '',
+    creatorYearly: process.env.NEXT_PUBLIC_DODO_PRODUCT_CREATOR_YEARLY ?? '',
+    studioMonthly: process.env.NEXT_PUBLIC_DODO_PRODUCT_STUDIO_MONTHLY ?? '',
+    studioYearly: process.env.NEXT_PUBLIC_DODO_PRODUCT_STUDIO_YEARLY ?? '',
     proMonthly: process.env.NEXT_PUBLIC_DODO_PRODUCT_PRO_MONTHLY ?? '',
     proYearly: process.env.NEXT_PUBLIC_DODO_PRODUCT_PRO_YEARLY ?? '',
     lifetime: process.env.NEXT_PUBLIC_DODO_PRODUCT_LIFETIME ?? '',
@@ -84,8 +90,45 @@ export function findPaymentPriceKey(priceId: string) {
 
 // 支付商由环境变量选择：stripe、creem、paypal、waffo 或 dodo
 const paymentProvider = (process.env.NEXT_PUBLIC_PAYMENT_PROVIDER ||
-  'stripe') as PaymentConfig['provider'];
+  'dodo') as PaymentConfig['provider'];
 const priceIds = paymentPriceIds[paymentProvider];
+
+export const yearlyDiscountPercent = 20;
+
+function subscriptionPlan(
+  id: string,
+  monthlyPriceId: string,
+  yearlyPriceId: string,
+  amount: number,
+  credits: number
+): PricePlan {
+  return {
+    id,
+    prices: [
+      {
+        type: PaymentTypes.SUBSCRIPTION,
+        priceId: monthlyPriceId,
+        amount,
+        currency: 'USD',
+        interval: PlanIntervals.MONTH,
+      },
+      {
+        type: PaymentTypes.SUBSCRIPTION,
+        priceId: yearlyPriceId,
+        disabled: !yearlyPriceId,
+        // 年付打八折后向下取整到美元。
+        amount:
+          Math.floor((amount * 12 * (100 - yearlyDiscountPercent)) / 10_000) *
+          100,
+        currency: 'USD',
+        interval: PlanIntervals.YEAR,
+      },
+    ],
+    isFree: false,
+    isLifetime: false,
+    credits: { enable: true, amount: credits, expireDays: 30 },
+  };
+}
 // 客服邮箱只改这一处，法律页面、联系入口和邮件收件人共用。
 const legalSupportEmail = 'support@example.com';
 
@@ -195,13 +238,34 @@ export const websiteConfig: WebsiteConfig = {
   },
   price: {
     plans: {
+      starter: subscriptionPlan(
+        'starter',
+        priceIds.starterMonthly ?? '',
+        priceIds.starterYearly ?? '',
+        990,
+        200
+      ),
+      creator: subscriptionPlan(
+        'creator',
+        priceIds.creatorMonthly ?? '',
+        priceIds.creatorYearly ?? '',
+        1990,
+        500
+      ),
+      studio: subscriptionPlan(
+        'studio',
+        priceIds.studioMonthly ?? '',
+        priceIds.studioYearly ?? '',
+        3990,
+        1200
+      ),
       free: {
         id: 'free',
         prices: [],
         isFree: true,
         isLifetime: false,
         credits: {
-          enable: true,
+          enable: false,
           amount: 50,
           expireDays: 30,
         },
@@ -212,6 +276,7 @@ export const websiteConfig: WebsiteConfig = {
           {
             type: PaymentTypes.SUBSCRIPTION,
             priceId: priceIds.proMonthly,
+            disabled: true,
             amount: 990,
             currency: 'USD',
             interval: PlanIntervals.MONTH,
@@ -219,6 +284,7 @@ export const websiteConfig: WebsiteConfig = {
           {
             type: PaymentTypes.SUBSCRIPTION,
             priceId: priceIds.proYearly,
+            disabled: true,
             amount: 9900,
             currency: 'USD',
             interval: PlanIntervals.YEAR,
@@ -239,6 +305,7 @@ export const websiteConfig: WebsiteConfig = {
           {
             type: PaymentTypes.ONE_TIME,
             priceId: priceIds.lifetime,
+            disabled: true,
             amount: 19900,
             currency: 'USD',
             allowPromotionCode: true,
@@ -258,7 +325,7 @@ export const websiteConfig: WebsiteConfig = {
     enableCredits: true,
     enablePackagesForFreePlan: false,
     registerGiftCredits: {
-      enable: true,
+      enable: false,
       amount: 50,
       expireDays: 30,
     },

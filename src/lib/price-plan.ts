@@ -26,6 +26,7 @@ export const findPlanByPlanId = (planId: string): PricePlan | undefined => {
  * @returns Plan or undefined if not found
  */
 export const findPlanByPriceId = (priceId: string): PricePlan | undefined => {
+  if (!priceId) return undefined;
   const plans = getAllPricePlans();
   for (const plan of plans) {
     const matchingPrice = plan.prices.find(
@@ -44,6 +45,7 @@ export const findPlanByPriceId = (priceId: string): PricePlan | undefined => {
 };
 
 export const findConfiguredPriceById = (priceId: string): Price | undefined => {
+  if (!priceId) return undefined;
   const key = findPaymentPriceKey(priceId)?.key;
   if (key === 'proMonthly') return websiteConfig.price.plans.pro.prices[0];
   if (key === 'proYearly') return websiteConfig.price.plans.pro.prices[1];
