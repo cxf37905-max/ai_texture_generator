@@ -10,7 +10,16 @@ import {
 import { PaymentTypes, PlanIntervals } from '@/payment/types';
 import { addDays } from 'date-fns';
 import { and, eq, gt, inArray, isNull, lt, not, or, sql } from 'drizzle-orm';
-import { applyRecordedPaymentRefund, canAddCreditsByType } from './credits';
+import {
+  addCredits,
+  applyRecordedPaymentRefund,
+  canAddCreditsByType,
+} from './credits';
+import {
+  getCurrentYearlyCreditPeriod,
+  getYearlyCreditKey,
+  readYearlyCreditPurchaseDate,
+} from './yearly-credit-periods';
 import { CREDIT_TRANSACTION_TYPE } from './types';
 
 type MonthlyCreditRecipient = {
@@ -574,168 +583,81 @@ export async function batchAddLifetimeMonthlyCredits(
 export async function batchAddYearlyUsersMonthlyCredits(
   users: MonthlyCreditRecipient[]
 ) {
-  if (users.length === 0) {
-    console.log('batchAddYearlyUsersMonthlyCredits, no users to add credits');
-    return;
-  }
-
+  if (users.length === 0) return;
   const db = await getDb();
   const now = new Date();
   const paymentIds = new Map(
     users.map((recipient) => [recipient.userId, recipient.paymentId])
   );
-
-  // Group users by priceId to batch process users with the same plan
   const usersByPriceId = new Map<string, string[]>();
-  users.forEach(({ userId, priceId }) => {
-    if (!usersByPriceId.has(priceId)) {
-      usersByPriceId.set(priceId, []);
-    }
-    usersByPriceId.get(priceId)!.push(userId);
-  });
-
-  let totalProcessedCount = 0;
-
-  // Process each price group
+  for (const { userId, priceId } of users) {
+    const groupedUsers = usersByPriceId.get(priceId) ?? [];
+    groupedUsers.push(userId);
+    usersByPriceId.set(priceId, groupedUsers);
+  }
   for (const [priceId, userIds] of usersByPriceId) {
-    const pricePlan = findPlanByPriceId(priceId);
-    if (!pricePlan || !pricePlan.credits || !pricePlan.credits.enable) {
-      console.log(
-        `batchAddYearlyUsersMonthlyCredits, plan disabled or credits disabled for priceId: ${priceId}`
-      );
-      continue;
-    }
-
-    const credits = pricePlan.credits.amount;
-    const expireDays = pricePlan.credits.expireDays;
-
-    // Use transaction for data consistency
-    let processedCount = 0;
+    const planCredits = findPlanByPriceId(priceId)?.credits;
+    if (!planCredits?.enable) continue;
+    let grantedCount = 0;
     await db.transaction(async (tx) => {
-      for (const userId of [...new Set(userIds)].sort()) {
+      const uniqueUserIds = [...new Set(userIds)].sort();
+      for (const userId of uniqueUserIds) {
         await tx.execute(
           sql`select pg_advisory_xact_lock(hashtextextended(${userId}, 0))`
         );
       }
-      // Get all user credit records in one query
-      const userCredits = await tx
-        .select({
-          userId: userCredit.userId,
-          currentCredits: userCredit.currentCredits,
-        })
-        .from(userCredit)
-        .where(inArray(userCredit.userId, userIds));
-
-      // Create a map for quick lookup
-      const userCreditMap = new Map(
-        userCredits.map((record) => [record.userId, record])
-      );
-      if (userCreditMap.size !== userCredits.length) {
-        throw new Error(
-          `Multiple credit balance records found for subscription plan ${priceId}`
-        );
-      }
-
-      // Check which users can receive credits based on transaction history
-      const eligibleUserIds: string[] = [];
-      for (const userId of userIds) {
-        if (
-          !(await isLinkedPaymentActive(
-            tx,
-            userId,
-            priceId,
-            paymentIds.get(userId)
-          ))
-        )
-          continue;
-        const canAdd = await canAddCreditsByType(
-          userId,
-          CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL,
-          now,
-          tx
-        );
-        if (canAdd) {
-          eligibleUserIds.push(userId);
-        }
-      }
-
-      if (eligibleUserIds.length === 0) {
-        console.log(
-          `batchAddYearlyUsersMonthlyCredits, no eligible users for priceId: ${priceId}`
-        );
-        return;
-      }
-
-      processedCount = eligibleUserIds.length;
-      const expirationDate = expireDays ? addDays(now, expireDays) : undefined;
-
-      // Batch insert credit transactions
-      const transactions = eligibleUserIds.map((userId) => ({
-        id: randomUUID(),
-        userId,
-        type: CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL,
-        paymentId: paymentIds.get(userId),
-        idempotencyKey: `monthly:${CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL}:${userId}:${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`,
-        amount: credits,
-        remainingAmount: credits,
-        description: `Yearly subscription monthly credits: ${credits} for ${now.getFullYear()}-${now.getMonth() + 1}`,
-        expirationDate,
-        createdAt: now,
-        updatedAt: now,
-      }));
-
-      await tx.insert(creditTransaction).values(transactions);
-
-      // Prepare user credit updates
-      const existingUserIds = eligibleUserIds.filter((userId) =>
-        userCreditMap.has(userId)
-      );
-      const newUserIds = eligibleUserIds.filter(
-        (userId) => !userCreditMap.has(userId)
-      );
-
-      // Insert new user credit records
-      if (newUserIds.length > 0) {
-        const newRecords = newUserIds.map((userId) => ({
-          id: randomUUID(),
-          userId,
-          currentCredits: credits,
-          createdAt: now,
-          updatedAt: now,
-        }));
-        await tx.insert(userCredit).values(newRecords);
-      }
-
-      // Update existing user credit records
-      if (existingUserIds.length > 0) {
-        // Update each user individually to add credits to their existing balance
-        for (const userId of existingUserIds) {
-          const currentRecord = userCreditMap.get(userId);
-          const newBalance = (currentRecord?.currentCredits || 0) + credits;
-          await tx
-            .update(userCredit)
-            .set({
-              currentCredits: newBalance,
-              updatedAt: now,
-            })
-            .where(eq(userCredit.userId, userId));
-        }
-      }
-      for (const userId of eligibleUserIds) {
+      for (const userId of uniqueUserIds) {
         const paymentId = paymentIds.get(userId);
-        if (paymentId) await applyRecordedPaymentRefund(tx, userId, paymentId);
+        if (!paymentId)
+          throw new Error(`年付任务缺少成功付款编号：${userId}/${priceId}`);
+        if (!(await isLinkedPaymentActive(tx, userId, priceId, paymentId)))
+          continue;
+        const yearlyGrants = await tx
+          .select({ key: creditTransaction.idempotencyKey })
+          .from(creditTransaction)
+          .where(
+            and(
+              eq(creditTransaction.userId, userId),
+              eq(creditTransaction.paymentId, paymentId),
+              eq(
+                creditTransaction.type,
+                CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL
+              )
+            )
+          );
+        const firstPeriod = yearlyGrants.find(
+          (grant) =>
+            grant.key?.startsWith('yearly:SUBSCRIPTION_RENEWAL:') &&
+            grant.key.endsWith(':1')
+        );
+        const purchasedAt = readYearlyCreditPurchaseDate(
+          firstPeriod?.key ?? null,
+          userId,
+          paymentId
+        );
+        const period = getCurrentYearlyCreditPeriod(purchasedAt, now);
+        // 这里只处理当前应发期；跨期漏发的补偿规则留待单独讨论。
+        if (!period || period.number === 1) continue;
+        const granted = await addCredits({
+          userId,
+          amount: planCredits.amount,
+          type: CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL,
+          description: `年付订阅第 ${period.number}/12 期积分：${planCredits.amount}，应发时间：${period.dueAt.toISOString()}`,
+          paymentId,
+          idempotencyKey: getYearlyCreditKey(
+            userId,
+            paymentId,
+            period.number,
+            purchasedAt
+          ),
+          expireDays: planCredits.expireDays,
+          transaction: tx,
+        });
+        if (granted) grantedCount++;
       }
     });
-
-    totalProcessedCount += processedCount;
-    console.log(
-      `batchAddYearlyUsersMonthlyCredits, ${credits} credits for ${processedCount} users with priceId: ${priceId}, date: ${now.getFullYear()}-${now.getMonth() + 1}`
-    );
+    console.log(`年付积分任务：套餐 ${priceId}，本次发放 ${grantedCount} 人`);
   }
-
-  console.log(
-    `batchAddYearlyUsersMonthlyCredits completed, total processed: ${totalProcessedCount} users`
-  );
 }
 
 /**

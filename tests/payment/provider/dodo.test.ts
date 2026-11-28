@@ -326,6 +326,8 @@ vi.mock('dodopayments', async (importOriginal) => {
 });
 
 import { DodoProvider } from '@/payment/provider/dodo';
+import { batchAddYearlyUsersMonthlyCredits } from '@/credits/distribute';
+import { getYearlyCreditPeriods } from '@/credits/yearly-credit-periods';
 import {
   createCustomerPortal,
   getPaymentProvider,
@@ -811,6 +813,119 @@ describe('Dodo 付款、权益和积分', () => {
     await deliver(new DodoProvider());
     expect(balance()).toBe(1000);
     expect(current().interval).toBe('year');
+  });
+
+  it('年付月底购买后每天重复检查，一年恰好发12期，没有第13期', async () => {
+    seed().priceId = 'PROD_year';
+    const receipt = paymentReceipt();
+    receipt.total_amount = 9900;
+    receipt.created_at = '2027-01-29T12:00:00Z';
+    const subscription = subscriptionRecord();
+    subscription.product_id = 'PROD_year';
+    subscription.payment_frequency_interval = 'Year';
+    subscription.previous_billing_date = receipt.created_at;
+    subscription.next_billing_date = '2028-01-29T12:00:00Z';
+    vi.setSystemTime(new Date(receipt.created_at));
+    remote(receipt, subscription);
+    const provider = new DodoProvider();
+    await deliver(provider);
+    const recipients = [
+      { userId: 'user-1', priceId: 'PROD_year', paymentId: 'pay_1' },
+    ];
+    const periods = getYearlyCreditPeriods(new Date(receipt.created_at));
+    for (const period of periods.slice(1)) {
+      vi.setSystemTime(new Date(period.dueAt.getTime() - 1));
+      await batchAddYearlyUsersMonthlyCredits(recipients);
+      expect(grants()).toHaveLength(period.number - 1);
+      vi.setSystemTime(period.dueAt);
+      await batchAddYearlyUsersMonthlyCredits(recipients);
+      await batchAddYearlyUsersMonthlyCredits(recipients);
+      await deliver(provider);
+      expect(grants()).toHaveLength(period.number);
+    }
+    vi.setSystemTime(new Date('2028-01-29T12:00:00Z'));
+    await batchAddYearlyUsersMonthlyCredits(recipients);
+    expect(grants()).toHaveLength(12);
+    expect(
+      grants().map((grant) => Number(grant.idempotencyKey.split(':').at(-1)))
+    ).toEqual(Array.from({ length: 12 }, (_, index) => index + 1));
+    expect(balance()).toBe(12000);
+    const nextReceipt = {
+      ...receipt,
+      payment_id: 'pay_2',
+      created_at: '2028-01-29T12:00:00Z',
+    };
+    subscription.previous_billing_date = nextReceipt.created_at;
+    subscription.next_billing_date = '2029-01-29T12:00:00Z';
+    remote(nextReceipt, subscription);
+    await deliver(
+      provider,
+      event('payment.succeeded', { payment_id: 'pay_2' })
+    );
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_1')
+    ).toHaveLength(12);
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_2')
+    ).toHaveLength(1);
+  });
+
+  it('年付同一期的任务并发运行也只发一次，月付流水不会挡住年付这期', async () => {
+    seed().priceId = 'PROD_year';
+    const receipt = paymentReceipt();
+    receipt.total_amount = 9900;
+    const subscription = subscriptionRecord();
+    subscription.product_id = 'PROD_year';
+    subscription.payment_frequency_interval = 'Year';
+    subscription.next_billing_date = '2027-04-01T12:00:00Z';
+    remote(receipt, subscription);
+    await deliver(new DodoProvider());
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    await addCredits({
+      userId: 'user-1',
+      paymentId: 'pay_monthly',
+      type: 'SUBSCRIPTION_RENEWAL',
+      amount: 200,
+      description: '另一笔月付付款的积分',
+      idempotencyKey: 'payment:SUBSCRIPTION_RENEWAL:user-1:pay_monthly',
+    });
+    const recipients = [
+      { userId: 'user-1', priceId: 'PROD_year', paymentId: 'pay_1' },
+    ];
+    await Promise.all(
+      Array.from({ length: 3 }, () =>
+        batchAddYearlyUsersMonthlyCredits(recipients)
+      )
+    );
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_1')
+    ).toHaveLength(2);
+    expect(balance()).toBe(2200);
+  });
+
+  it('年付不会在下个自然月1日提前发第二期，也不会补发已经错过的期数', async () => {
+    seed().priceId = 'PROD_year';
+    const receipt = paymentReceipt();
+    receipt.total_amount = 9900;
+    receipt.created_at = '2026-04-28T12:00:00Z';
+    const subscription = subscriptionRecord();
+    subscription.product_id = 'PROD_year';
+    subscription.payment_frequency_interval = 'Year';
+    subscription.next_billing_date = '2027-04-28T12:00:00Z';
+    vi.setSystemTime(new Date(receipt.created_at));
+    remote(receipt, subscription);
+    await deliver(new DodoProvider());
+    const recipients = [
+      { userId: 'user-1', priceId: 'PROD_year', paymentId: 'pay_1' },
+    ];
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    await batchAddYearlyUsersMonthlyCredits(recipients);
+    expect(grants()).toHaveLength(1);
+    vi.setSystemTime(new Date('2026-06-28T12:00:00Z'));
+    await batchAddYearlyUsersMonthlyCredits(recipients);
+    expect(
+      grants().map((grant) => Number(grant.idempotencyKey.split(':').at(-1)))
+    ).toEqual([1, 3]);
   });
 
   it('新账期续费发新月份积分，迟到通知不把账期和收据倒退', async () => {

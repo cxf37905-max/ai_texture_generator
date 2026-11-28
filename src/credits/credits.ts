@@ -3,7 +3,12 @@ import { websiteConfig } from '@/config/website';
 import { getDb } from '@/db';
 import { creditTransaction, payment, userCredit } from '@/db/schema';
 import type { Payment } from '@/db/types';
-import { findPlanByPlanId, findPlanByPriceId } from '@/lib/price-plan';
+import {
+  findConfiguredPriceById,
+  findPlanByPlanId,
+  findPlanByPriceId,
+} from '@/lib/price-plan';
+import { PlanIntervals } from '@/payment/types';
 import { addDays } from 'date-fns';
 import {
   and,
@@ -18,6 +23,10 @@ import {
   sql,
 } from 'drizzle-orm';
 import { CREDIT_TRANSACTION_TYPE } from './types';
+import {
+  getYearlyCreditKey,
+  getYearlyCreditPeriods,
+} from './yearly-credit-periods';
 
 type CreditDatabase = Awaited<ReturnType<typeof getDb>>;
 export type CreditDatabaseTransaction = Parameters<
@@ -884,6 +893,18 @@ export async function addSubscriptionCredits(
     return;
   }
 
+  if (findConfiguredPriceById(priceId)?.interval === PlanIntervals.YEAR) {
+    if (!paymentId)
+      throw new Error(`年付缺少成功付款编号：${userId}/${priceId}`);
+    return addFirstYearlySubscriptionCredits(
+      userId,
+      priceId,
+      grantDate,
+      paymentId,
+      transaction
+    );
+  }
+
   const month = grantDate.getMonth() + 1;
   if (
     !(await canAddCreditsByType(
@@ -910,6 +931,48 @@ export async function addSubscriptionCredits(
     ),
     expireDays: pricePlan.credits.expireDays,
   });
+}
+
+async function addFirstYearlySubscriptionCredits(
+  userId: string,
+  priceId: string,
+  purchasedAt: Date,
+  paymentId: string,
+  transaction?: CreditDatabaseTransaction
+) {
+  const firstPeriod = getYearlyCreditPeriods(purchasedAt)[0];
+  const credits = findPlanByPriceId(priceId)!.credits!;
+  const grantFirstPeriod = async (tx: CreditDatabaseTransaction) => {
+    await lockUserCredits(tx, userId);
+    const [existing] = await tx
+      .select({ id: creditTransaction.id })
+      .from(creditTransaction)
+      .where(
+        and(
+          eq(creditTransaction.userId, userId),
+          eq(creditTransaction.paymentId, paymentId),
+          eq(
+            creditTransaction.type,
+            CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL
+          )
+        )
+      )
+      .limit(1);
+    if (existing) return false;
+    return addCredits({
+      userId,
+      amount: credits.amount,
+      type: CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL,
+      description: `年付订阅第 1/12 期积分：${credits.amount}，应发时间：${firstPeriod.dueAt.toISOString()}`,
+      paymentId,
+      idempotencyKey: getYearlyCreditKey(userId, paymentId, 1, purchasedAt),
+      expireDays: credits.expireDays,
+      transaction: tx,
+    });
+  };
+  if (transaction) return grantFirstPeriod(transaction);
+  const db = await getDb();
+  return db.transaction(grantFirstPeriod);
 }
 
 /**

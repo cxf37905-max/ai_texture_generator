@@ -1053,7 +1053,7 @@ describe('Waffo 退款', () => {
 });
 
 describe('换套餐与后续月度积分', () => {
-  it('换套餐生效后只建立一份新订阅记录，旧套餐退出', async () => {
+  it('换套餐的新成功付款发一次积分，重复通知不多发且旧套餐退出', async () => {
     seedPayment();
     const original = remoteOrder();
     mockOrder(original);
@@ -1080,7 +1080,13 @@ describe('换套餐与后续月度积分', () => {
       interval: 'year',
       paid: true,
     });
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(1000);
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(2000);
+    expect(
+      fixtures.state.creditTransaction.filter(
+        (entry) =>
+          entry.type === 'SUBSCRIPTION_RENEWAL' && entry.paymentId === 'PAY_2'
+      )
+    ).toHaveLength(1);
   });
   it('预约换套餐不发新权益，换套餐失败时恢复原订阅续费状态', async () => {
     seedPayment();
