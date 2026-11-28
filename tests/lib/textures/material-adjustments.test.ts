@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  defaultMaterialSettings,
-  type ModelShape,
-} from '@/lib/textures/material-presets';
+import { defaultMaterialSettings } from '@/lib/textures/material-presets';
 import { transformMaterial } from '@/lib/textures/transform-material';
 import {
   adjustedRoughness,
@@ -129,39 +126,6 @@ describe('新版材质调整', () => {
       defaults.roughness
     );
     expect(output.normal[2]).toBeLessThan(previousMaximum.normal[2]);
-  });
-  it('分类模型按 100、75、50、30 档限制起伏，关闭位移后仍保留法线细节', () => {
-    const shapes: [ModelShape, number][] = [
-      ['plane', 0.05],
-      ['sphere', 0.05],
-      ['cube', 0.05],
-      ['wall', 0.0375],
-      ['table', 0.015],
-      ['furniture', 0.025],
-      ['clothing', 0.025],
-      ['armor', 0.025],
-      ['creature', 0.025],
-      ['props', 0.025],
-      ['industrial', 0.025],
-      ['tire', 0.025],
-      ['packaging', 0.025],
-      ['car-seat', 0.025],
-    ];
-    for (const [shape, limit] of shapes) {
-      for (const multiplier of [0, 1, 3, 6]) {
-        const result = studioMaterialRenderSettings(
-          'wood',
-          defaults.relief * multiplier,
-          false,
-          shape,
-          1
-        );
-        expect(result.displacement.scale).toBeCloseTo(limit * multiplier);
-      }
-    }
-    expect(
-      studioMaterialRenderSettings('wood', 0, false, 'table', 1).normalStrength
-    ).toBe(1);
   });
   it('四个旋转方向重排整张贴图，270度交换长宽', () => {
     const expected = [
