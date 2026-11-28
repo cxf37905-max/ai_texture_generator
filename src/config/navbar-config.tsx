@@ -34,6 +34,12 @@ import {
 import { useTranslations } from 'next-intl';
 import { websiteConfig } from './website';
 
+export const homepageNavigation = [
+  { key: 'howItWorks', section: 'how-it-works' },
+  { key: 'pricing', section: 'pricing' },
+  { key: 'faq', section: 'faq' },
+] as const;
+
 /**
  * Get navbar config with translations
  *

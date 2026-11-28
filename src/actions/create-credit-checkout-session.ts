@@ -65,19 +65,15 @@ export const createCreditCheckoutSession = userActionClient
           cookieStore.get('datafast_session_id')?.value ?? '';
       }
 
-      // Create checkout session with payment processing URLs
-      // For Stripe: {CHECKOUT_SESSION_ID} is replaced by Stripe on redirect,
-      //   then the Payment page polls by sessionId until the webhook writes the DB record.
-      // For Creem: Creem does NOT replace URL placeholders and has its own
-      //   payment confirmation page, so redirect straight to credits.
+      // 购买积分成功后同样返回首页，等待回调确认后刷新余额。
       const usesPaymentSync = websiteConfig.payment.provider !== 'stripe';
       const successUrl = usesPaymentSync
         ? getUrlWithLocale(
-            `${Routes.SettingsCredits}?payment=syncing&syncId=${encodeURIComponent(paymentSyncId)}`,
+            `${Routes.Root}?payment=syncing&syncId=${encodeURIComponent(paymentSyncId)}`,
             locale
           )
         : getUrlWithLocale(
-            `${Routes.Payment}?session_id={CHECKOUT_SESSION_ID}&callback=${Routes.SettingsCredits}`,
+            `${Routes.Payment}?session_id={CHECKOUT_SESSION_ID}&callback=${Routes.Root}`,
             locale
           );
       const cancelUrl = getUrlWithLocale(Routes.SettingsCredits, locale);

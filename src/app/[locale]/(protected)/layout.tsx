@@ -1,5 +1,6 @@
 import { DashboardSidebar } from '@/components/dashboard/dashboard-sidebar';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
+import { websiteConfig } from '@/config/website';
 import { getSession } from '@/lib/server';
 import { Routes } from '@/routes';
 import { redirect } from 'next/navigation';
@@ -23,7 +24,10 @@ export default async function DashboardLayout({ children }: PropsWithChildren) {
     redirect(Routes.Login);
   }
 
-  if (!session.user.emailVerified) {
+  if (
+    websiteConfig.auth.requireEmailVerification &&
+    !session.user.emailVerified
+  ) {
     redirect(`${Routes.Login}?error=email_not_verified`);
   }
 
@@ -38,7 +42,7 @@ export default async function DashboardLayout({ children }: PropsWithChildren) {
     >
       <DashboardSidebar user={session.user} variant="inset" />
 
-      <SidebarInset>{children}</SidebarInset>
+      <SidebarInset className="route-transition-main">{children}</SidebarInset>
     </SidebarProvider>
   );
 }

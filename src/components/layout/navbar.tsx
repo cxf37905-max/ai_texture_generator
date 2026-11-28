@@ -1,28 +1,21 @@
 'use client';
 
 import { LoginWrapper } from '@/components/auth/login-wrapper';
+import { BrandWordmark } from '@/components/layout/brand-wordmark';
 import Container from '@/components/layout/container';
+import { CreditsBalanceButton } from '@/components/layout/credits-balance-button';
 import { Logo } from '@/components/layout/logo';
 import { ModeSwitcher } from '@/components/layout/mode-switcher';
 import { NavbarMobile } from '@/components/layout/navbar-mobile';
+import { NavbarPageLink } from '@/components/layout/navbar-page-link';
+import { TextureGeneratorLink } from '@/components/layout/texture-generator-link';
+import { homepageNavigation } from '@/config/navbar-config';
 import { buttonVariants } from '@/components/ui/button';
-import {
-  NavigationMenu,
-  NavigationMenuContent,
-  NavigationMenuItem,
-  NavigationMenuLink,
-  NavigationMenuList,
-  NavigationMenuTrigger,
-  navigationMenuTriggerStyle,
-} from '@/components/ui/navigation-menu';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useNavbarLinks } from '@/config/navbar-config';
 import { useScroll } from '@/hooks/use-scroll';
-import { LocaleLink, useLocalePathname } from '@/i18n/navigation';
 import { authClient } from '@/lib/auth-client';
 import { cn } from '@/lib/utils';
 import { Routes } from '@/routes';
-import { ArrowUpRightIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import dynamic from 'next/dynamic';
 import { useEffect, useState } from 'react';
@@ -40,167 +33,57 @@ interface NavBarProps {
 export function Navbar({ scroll = true }: NavBarProps) {
   const t = useTranslations();
   const scrolled = useScroll(50);
-  const menuLinks = useNavbarLinks();
-  const localePathname = useLocalePathname();
-  const [mounted, setMounted] = useState(false);
-  const [menuValue, setMenuValue] = useState<string | undefined>(undefined);
+  const [hasCheckedSession, setHasCheckedSession] = useState(false);
   const { data: session, isPending } = authClient.useSession();
   const currentUser = session?.user;
   const showBarBg = scroll && scrolled;
 
-  // Sync mount (avoid auth hydration mismatch) and close menu on route change
+  // 首次检查后保留账号区，切回浏览器重新检查时不再显示占位。
   useEffect(() => {
-    setMounted(true);
-    setMenuValue(undefined);
-  }, [localePathname]);
+    if (!isPending) setHasCheckedSession(true);
+  }, [isPending]);
 
   return (
-    <header
-      className={cn(
-        'route-transition-header sticky inset-x-0 top-0 z-40 py-4 transition-all duration-300',
-        showBarBg && 'border-b'
-      )}
-    >
+    <header className="sticky inset-x-0 top-0 z-40 bg-background py-4 lg:py-[18px]">
       {showBarBg && (
         <div
-          className="absolute inset-0 z-0 bg-muted/50 backdrop-blur-md"
+          className="pointer-events-none absolute inset-x-0 bottom-0 border-b"
           aria-hidden="true"
         />
       )}
       <div className="relative z-10">
-        <Container className="px-4">
+        <Container className="max-w-[1328px] px-[18px] sm:px-6">
           {/* desktop navbar */}
           <nav
             aria-label="Main navigation"
             className="hidden lg:flex lg:items-center lg:justify-between lg:gap-4"
           >
-            <LocaleLink
-              href="/"
+            <NavbarPageLink
+              href={Routes.Root}
               aria-label="Home"
               className="flex items-center gap-2 shrink-0"
             >
               <Logo />
-              <span className="text-xl font-semibold">
-                {t('Metadata.name')}
-              </span>
-            </LocaleLink>
+              <BrandWordmark name={t('Metadata.name')} />
+            </NavbarPageLink>
 
-            <NavigationMenu
-              value={menuValue}
-              onValueChange={setMenuValue}
-              className="flex-1 justify-center"
-            >
-              <NavigationMenuList aria-orientation={undefined}>
-                {menuLinks?.map((item) =>
-                  item.items ? (
-                    <NavigationMenuItem key={item.title} value={item.title}>
-                      <NavigationMenuTrigger
-                        onPointerDownCapture={(event) => {
-                          if (event.pointerType === 'mouse') {
-                            event.preventDefault();
-                          }
-                        }}
-                        onClickCapture={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                        }}
-                        className={cn(
-                          'bg-transparent',
-                          item.items.some((sub) =>
-                            sub.href
-                              ? localePathname.startsWith(sub.href)
-                              : false
-                          ) && 'font-semibold text-foreground'
-                        )}
-                      >
-                        {item.title}
-                      </NavigationMenuTrigger>
-                      <NavigationMenuContent>
-                        <ul className="grid w-100 gap-3 p-3 md:w-125 md:grid-cols-2 lg:w-150">
-                          {item.items.map((sub) => {
-                            const isSubActive =
-                              sub.href && localePathname.startsWith(sub.href);
-                            return (
-                              <li key={sub.title}>
-                                <NavigationMenuLink asChild>
-                                  <LocaleLink
-                                    href={sub.href ?? '#'}
-                                    target={sub.external ? '_blank' : undefined}
-                                    rel={
-                                      sub.external
-                                        ? 'noopener noreferrer'
-                                        : undefined
-                                    }
-                                    onClick={() => setMenuValue(undefined)}
-                                    className={cn(
-                                      'group flex select-none flex-row items-center gap-4 rounded-md',
-                                      'p-2 leading-none no-underline outline-hidden transition-colors',
-                                      'hover:bg-accent hover:text-accent-foreground',
-                                      'focus:bg-accent focus:text-accent-foreground',
-                                      isSubActive &&
-                                        'bg-accent text-accent-foreground'
-                                    )}
-                                  >
-                                    {sub.icon ? (
-                                      <div className="size-4 shrink-0">
-                                        {sub.icon}
-                                      </div>
-                                    ) : null}
-                                    <div className="flex-1 min-w-0">
-                                      <div className="text-sm font-medium">
-                                        {sub.title}
-                                      </div>
-                                      {sub.description ? (
-                                        <p className="text-xs text-muted-foreground">
-                                          {sub.description}
-                                        </p>
-                                      ) : null}
-                                    </div>
-                                    {sub.external ? (
-                                      <ArrowUpRightIcon className="size-4 shrink-0" />
-                                    ) : null}
-                                  </LocaleLink>
-                                </NavigationMenuLink>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </NavigationMenuContent>
-                    </NavigationMenuItem>
-                  ) : (
-                    <NavigationMenuItem key={item.title}>
-                      <NavigationMenuLink
-                        asChild
-                        className={cn(
-                          navigationMenuTriggerStyle(),
-                          'bg-transparent',
-                          item.href &&
-                            (item.href === '/'
-                              ? localePathname === '/'
-                              : localePathname.startsWith(item.href)) &&
-                            'font-semibold text-primary'
-                        )}
-                      >
-                        <LocaleLink
-                          href={item.href || '#'}
-                          target={item.external ? '_blank' : undefined}
-                          rel={
-                            item.external ? 'noopener noreferrer' : undefined
-                          }
-                        >
-                          {item.title}
-                        </LocaleLink>
-                      </NavigationMenuLink>
-                    </NavigationMenuItem>
-                  )
-                )}
-              </NavigationMenuList>
-            </NavigationMenu>
+            <div className="flex flex-1 justify-center">
+              {homepageNavigation.map(({ key, section }) => (
+                <TextureGeneratorLink
+                  key={key}
+                  section={section}
+                  className="inline-flex h-9 items-center rounded-md px-3 text-[14px] transition-colors hover:bg-accent hover:text-accent-foreground"
+                >
+                  {t(`Marketing.navbar.${key}.title`)}
+                </TextureGeneratorLink>
+              ))}
+            </div>
 
-            <div className="flex items-center gap-4 shrink-0">
+            <div className="flex shrink-0 items-center gap-3">
+              {currentUser && <CreditsBalanceButton />}
               <ModeSwitcher />
               <LocaleSwitcher />
-              {!mounted || isPending ? (
+              {!hasCheckedSession ? (
                 <Skeleton className="size-8 rounded-full" />
               ) : currentUser ? (
                 <UserButton user={currentUser} />
@@ -214,7 +97,7 @@ export function Navbar({ scroll = true }: NavBarProps) {
                           variant: 'outline',
                           size: 'sm',
                         }),
-                        'cursor-pointer'
+                        'h-9 cursor-pointer rounded-full px-4 text-[13px]'
                       )}
                     >
                       {t('Common.login')}
@@ -223,7 +106,10 @@ export function Navbar({ scroll = true }: NavBarProps) {
                   <LoginWrapper mode="modal" initialView="register" asChild>
                     <button
                       type="button"
-                      className={buttonVariants({ size: 'sm' })}
+                      className={cn(
+                        buttonVariants({ size: 'sm' }),
+                        'h-9 cursor-pointer rounded-full px-4 text-[13px]'
+                      )}
                     >
                       {t('Common.signUp')}
                     </button>
@@ -234,7 +120,11 @@ export function Navbar({ scroll = true }: NavBarProps) {
           </nav>
 
           {/* mobile navbar */}
-          <NavbarMobile className="lg:hidden" />
+          <NavbarMobile
+            className="lg:hidden"
+            currentUser={currentUser}
+            showAccountPlaceholder={!hasCheckedSession}
+          />
         </Container>
       </div>
     </header>

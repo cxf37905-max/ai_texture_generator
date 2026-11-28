@@ -4,23 +4,42 @@ import dynamic from 'next/dynamic';
 import {
   Dialog,
   DialogContent,
-  DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { LocaleLink, useLocaleRouter } from '@/i18n/navigation';
-import { cn } from '@/lib/utils';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  LocaleLink,
+  useLocalePathname,
+  useLocaleRouter,
+} from '@/i18n/navigation';
 import { Routes } from '@/routes';
 import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 
-const LoginForm = dynamic(() =>
-  import('@/components/auth/login-form').then((module) => module.LoginForm)
+function AuthFormSkeleton() {
+  return (
+    <div className="space-y-5 p-7" aria-busy="true">
+      <Skeleton className="mx-auto size-10 rounded-lg" />
+      <Skeleton className="mx-auto h-6 w-40" />
+      <Skeleton className="h-10 w-full" />
+      <Skeleton className="h-10 w-full" />
+      <Skeleton className="h-10 w-full" />
+    </div>
+  );
+}
+
+const LoginForm = dynamic(
+  () =>
+    import('@/components/auth/login-form').then((module) => module.LoginForm),
+  { loading: AuthFormSkeleton }
 );
-const RegisterForm = dynamic(() =>
-  import('@/components/auth/register-form').then(
-    (module) => module.RegisterForm
-  )
+const RegisterForm = dynamic(
+  () =>
+    import('@/components/auth/register-form').then(
+      (module) => module.RegisterForm
+    ),
+  { loading: AuthFormSkeleton }
 );
 
 interface LoginWrapperProps {
@@ -29,6 +48,7 @@ interface LoginWrapperProps {
   asChild?: boolean;
   callbackUrl?: string;
   initialView?: 'login' | 'register';
+  portalContainer?: HTMLElement | null;
 }
 
 export const LoginWrapper = ({
@@ -37,9 +57,12 @@ export const LoginWrapper = ({
   asChild,
   callbackUrl,
   initialView = 'login',
+  portalContainer,
 }: LoginWrapperProps) => {
   const router = useLocaleRouter();
+  const pathname = useLocalePathname();
   const t = useTranslations('AuthPage.common');
+  const auth = useTranslations('AuthPage');
   const [mounted, setMounted] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [authView, setAuthView] = useState(initialView);
@@ -63,40 +86,42 @@ export const LoginWrapper = ({
   }
 
   if (mode === 'modal') {
+    function updateModalOpen(open: boolean) {
+      setIsModalOpen(open);
+      if (!open) setAuthView(initialView);
+    }
+    const onAuthenticated =
+      pathname === Routes.Root ? () => updateModalOpen(false) : undefined;
     return (
-      <Dialog
-        open={isModalOpen}
-        onOpenChange={(open) => {
-          setIsModalOpen(open);
-          if (!open) setAuthView(initialView);
-        }}
-      >
+      <Dialog open={isModalOpen} onOpenChange={updateModalOpen}>
         <DialogTrigger asChild={asChild}>{children}</DialogTrigger>
         <DialogContent
-          className={cn(
-            'sm:max-w-[400px] p-0',
-            authView === 'register' &&
-              'max-h-[calc(100dvh-2rem)] overflow-y-auto gap-0'
-          )}
+          portalContainer={portalContainer}
+          aria-describedby={undefined}
+          className="max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto rounded-2xl bg-card p-0 shadow-xl sm:max-w-[440px]"
         >
-          <DialogHeader className="hidden">
-            <DialogTitle />
-          </DialogHeader>
+          <DialogTitle className="sr-only">
+            {authView === 'login'
+              ? auth('login.title')
+              : auth('register.title')}
+          </DialogTitle>
           {isModalOpen &&
             (authView === 'login' ? (
               <LoginForm
                 callbackUrl={callbackUrl}
-                className="border-none"
+                className="border-0 bg-transparent ring-0"
+                onAuthenticated={onAuthenticated}
                 onSwitchToRegister={() => setAuthView('register')}
               />
             ) : (
               <>
                 <RegisterForm
                   callbackUrl={callbackUrl}
-                  className="border-none"
+                  className="border-0 bg-transparent ring-0"
+                  onAuthenticated={onAuthenticated}
                   onSwitchToLogin={() => setAuthView('login')}
                 />
-                <div className="px-6 pb-5 text-balance text-center text-xs text-muted-foreground">
+                <div className="px-6 pb-5 text-center text-xs leading-relaxed text-muted-foreground text-balance">
                   {t('byClickingContinue')}
                   <LocaleLink
                     href={Routes.TermsOfService}

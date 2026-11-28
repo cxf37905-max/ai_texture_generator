@@ -99,7 +99,7 @@ export function UpdateNameCard({ className }: UpdateNameCardProps) {
         onError: (ctx) => {
           // update name fail, display the error message
           console.error('update name error:', ctx.error);
-          setError(`${ctx.error.status}: ${ctx.error.message}`);
+          setError(ctx.error.message);
           toast.error(t('name.fail'));
         },
       }

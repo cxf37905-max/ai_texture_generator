@@ -1,8 +1,8 @@
 {
   "Metadata": {
-    "name": "MkSaaS Demo",
-    "title": "MkSaaS - The Best AI SaaS Boilerplate",
-    "description": "MkSaaS is the best AI SaaS boilerplate. Make AI SaaS in days, simply and effortlessly"
+    "name": "AI Texture Generator",
+    "title": "AI Texture Generator – Free, Unlimited, No Sign-Up",
+    "description": "Online AI texture generator for 3D models. Start free with texture selection, or use credits to create 2K PBR textures from text and images for Blender and Unity."
   },
   "Common": {
     "premium": "Premium",
@@ -50,11 +50,13 @@
     "subtitle": "Choose the plan that works best for you",
     "monthly": "Monthly",
     "yearly": "Yearly",
+    "yearlySavings": "Save {percent}%",
     "termsOfService": "Terms of Service",
     "PricingCard": {
       "freePrice": "$0",
       "perMonth": "/month",
       "perYear": "/year",
+      "originalYearlyPrice": "Original price: {price} per year",
       "popular": "Popular",
       "currentPlan": "Current Plan",
       "yourCurrentPlan": "Your Current Plan",
@@ -64,6 +66,8 @@
       "notAvailable": "Not Available",
       "daysTrial": "{days}-day free trial",
       "includedCredits": "Includes {credits} credits per grant.",
+      "monthlyCredits": "{credits, number} credits per month",
+      "descriptionGenerations": "Up to {count, number} text or flat-image generations",
       "creditExpiryDays": "Credits expire {days} days after each grant.",
       "creditsDoNotExpire": "These credits do not expire.",
       "month": "month",
@@ -81,6 +85,28 @@
     }
   },
   "PricePlans": {
+    "starter": {
+      "name": "Starter",
+      "description": "For exploring ideas and occasional texture projects."
+    },
+    "creator": {
+      "name": "Creator",
+      "description": "For regular creation and finding the right look."
+    },
+    "studio": {
+      "name": "Studio",
+      "description": "For more textures, more projects, and more iteration."
+    },
+    "textureFeatures": {
+      "resolution": "2K AI textures · 2048 × 2048",
+      "adjustments": "Unlimited texture adjustments",
+      "downloads": "Unlimited downloads of your textures",
+      "promptOptimization": "Automatic prompt optimization",
+      "formats": "Blender, Unity & Unreal exports",
+      "maps": "PBR texture maps included",
+      "history": "Saved AI texture history",
+      "commercial": "Commercial use under our terms"
+    },
     "free": {
       "name": "Free",
       "description": "Basic features for personal use",
@@ -258,6 +284,7 @@
       "nameRequired": "Please enter your name",
       "emailRequired": "Please enter your email",
       "passwordRequired": "Please enter your password",
+      "passwordMinLength": "Password must be at least {min} characters.",
       "captchaInvalid": "Captcha verification failed",
       "captchaError": "Captcha verification error"
     },
@@ -382,10 +409,24 @@
             "description": "Explore our future plans and upcoming features"
           }
         }
-      }
+      },
+      "generator": {
+        "title": "Generator"
+      },
+      "howItWorks": {
+        "title": "How it works"
+      },
+      "workflows": {
+        "title": "3D workflows"
+      },
+      "faq": {
+        "title": "FAQ"
+      },
+      "generateTexture": "Generate a texture"
     },
     "footer": {
-      "tagline": "Make AI SaaS in days, simply and effortlessly",
+      "tagline": "AI Texture Generator creates textures for 3D models from text, images, or photos, with downloads for Blender, Unity, and Unreal Engine. Texture selection is free and unlimited without sign-up. Custom AI texture generation uses credits after sign-in.",
+      "createTexture": "Generate a texture",
       "product": {
         "title": "Product",
         "items": {
@@ -432,6 +473,45 @@
     },
     "admin": {
       "title": "Admin",
+      "orders": {
+        "title": "Orders",
+        "description": "Paid orders and their credits. Used credits include expired credits. Refund buttons submit directly to Dodo; credits are reclaimed after the refund succeeds.",
+        "testMode": "Test mode",
+        "liveMode": "Live mode",
+        "customer": "Orders for {name}",
+        "allOrders": "All orders",
+        "refresh": "Refresh",
+        "loadError": "Could not load orders",
+        "refundError": "Could not submit the refund",
+        "changed": "The order has changed. Refresh and use the updated refund amount.",
+        "submitted": "Refund submitted. Waiting for the payment provider and credit update.",
+        "empty": "No paid orders found.",
+        "refunded": "Refunded: {amount}",
+        "granted": "Granted: {count}",
+        "subscription": "Subscription: {status}",
+        "fullRefund": "Full refund · {amount}",
+        "partialRefund": "Partial refund · {amount}",
+        "formula": "Partial refund = original payment × currently usable credits ÷ originally granted credits, capped at the remaining refundable amount. Amounts are rounded down to the smallest currency unit.",
+        "pagination": "Order pages",
+        "previous": "Previous",
+        "next": "Next",
+        "columns": {
+          "order": "Order",
+          "user": "Customer",
+          "amount": "Payment",
+          "remaining": "Available credits",
+          "used": "Used / expired",
+          "reclaimed": "Reclaimed",
+          "status": "Status",
+          "actions": "Refund"
+        },
+        "refundStatus": {
+          "none": "Paid",
+          "partial": "Partially refunded",
+          "full": "Fully refunded",
+          "processing": "Refund processing"
+        }
+      },
       "users": {
         "title": "Users",
         "fakeData": "Note: Faked data for demonstration, some features are disabled",
@@ -447,7 +527,11 @@
           "customerId": "Customer ID",
           "status": "Status",
           "banReason": "Ban Reason",
-          "banExpires": "Ban Expires"
+          "banExpires": "Ban Expires",
+          "subscriptionStatus": "Subscription",
+          "payment": "Payment",
+          "availableCredits": "Valid credits",
+          "refund": "Refund"
         },
         "admin": "Admin",
         "user": "User",
@@ -478,7 +562,28 @@
           "success": "User has been unbanned",
           "error": "Failed to unban user"
         },
-        "close": "Close"
+        "close": "Close",
+        "subscriptionStatus": {
+          "none": "No subscription",
+          "active": "Active",
+          "canceling": "Ends this period",
+          "trialing": "Trialing",
+          "canceled": "Canceled",
+          "expired": "Expired",
+          "past_due": "Past due",
+          "on_hold": "On hold",
+          "paused": "Paused",
+          "failed": "Failed",
+          "incomplete": "Incomplete",
+          "incomplete_expired": "Checkout expired",
+          "unpaid": "Unpaid"
+        },
+        "billing": {
+          "noPayment": "No paid orders",
+          "selectPayment": "Select payment",
+          "morePayments": "Load earlier payments",
+          "orderCredits": "This payment: {count}"
+        }
       }
     },
     "settings": {

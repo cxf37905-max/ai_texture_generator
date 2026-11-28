@@ -23,14 +23,7 @@ interface CustomerPortalButtonProps {
   children?: React.ReactNode;
 }
 
-/**
- * Customer Portal Button
- *
- * This client component opens the Stripe customer portal
- * It's used to let customers manage their billing, subscriptions, and payment methods
- *
- * NOTICE: Login is required when using this button.
- */
+/** 登录后在新标签页打开账单和订阅管理门户。 */
 export function CustomerPortalButton({
   userId,
   returnUrl,
@@ -43,23 +36,30 @@ export function CustomerPortalButton({
   const [isLoading, setIsLoading] = useState(false);
 
   const handleClick = async () => {
+    let portalWindow: Window | null = null;
     try {
       setIsLoading(true);
 
-      // Create customer portal session using server action
+      // 点击时先打开标签页，避免等待服务端返回后被浏览器拦截。
+      portalWindow = window.open('about:blank', '_blank');
+      if (!portalWindow) throw new Error('浏览器拦截了账单管理标签页');
+      portalWindow.opener = null;
+
+      // 仍由服务端检查身份并创建门户会话。
       const result = await createPortalAction({
         userId,
         returnUrl,
       });
 
-      // Redirect to customer portal
       if (result?.data?.success && result?.data?.data?.url) {
-        window.location.href = result?.data?.data?.url;
+        portalWindow.location.replace(result.data.data.url);
       } else {
+        portalWindow.close();
         console.error('Create customer portal error, result:', result);
         toast.error(t('createCustomerPortalFailed'));
       }
     } catch (error) {
+      portalWindow?.close();
       console.error('Create customer portal error:', error);
       toast.error(t('createCustomerPortalFailed'));
     } finally {

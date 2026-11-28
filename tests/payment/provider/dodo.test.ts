@@ -7,18 +7,21 @@ const fixtures = vi.hoisted(() => {
   type Row = Record<string, any>;
   type Predicate = (row: Row) => boolean;
   const tables = Object.fromEntries(
-    ['payment', 'creditTransaction', 'userCredit'].map((name) => [
-      name,
-      new Proxy(
-        { name },
-        { get: (target, key) => (key === 'name' ? target.name : String(key)) }
-      ),
-    ])
+    ['payment', 'creditTransaction', 'userCredit', 'paymentRefundRequest'].map(
+      (name) => [
+        name,
+        new Proxy(
+          { name },
+          { get: (target, key) => (key === 'name' ? target.name : String(key)) }
+        ),
+      ]
+    )
   );
   const state: Record<string, Row[]> = {
     payment: [],
     creditTransaction: [],
     userCredit: [],
+    paymentRefundRequest: [],
   };
   const evaluate = (expression: any, row: Row): any => {
     if (!expression || typeof expression !== 'object') return expression;
@@ -279,6 +282,7 @@ vi.mock('@/config/website', () => ({
       {
         PROD_month: 'proMonthly',
         PROD_year: 'proYearly',
+        PROD_studio: 'studioMonthly',
         PROD_lifetime: 'lifetime',
         PROD_basic: 'creditsBasic',
       } as Record<string, string>
@@ -326,15 +330,19 @@ vi.mock('dodopayments', async (importOriginal) => {
 });
 
 import { DodoProvider } from '@/payment/provider/dodo';
-import { batchAddYearlyUsersMonthlyCredits } from '@/credits/distribute';
-import { getYearlyCreditPeriods } from '@/credits/yearly-credit-periods';
 import {
   createCustomerPortal,
   getPaymentProvider,
   handleWebhookEvent,
 } from '@/payment';
 import { POST } from '@/app/api/webhooks/dodo/route';
-import { addCredits, consumeCredits } from '@/credits/credits';
+import {
+  addCredits,
+  canAddCreditsByType,
+  consumeCredits,
+} from '@/credits/credits';
+import { batchAddYearlyUsersMonthlyCredits } from '@/credits/distribute';
+import { getYearlyCreditPeriods } from '@/credits/yearly-credit-periods';
 
 type Row = Record<string, any>;
 
@@ -553,6 +561,8 @@ beforeEach(() => {
   fixtures.pack.amount = 100;
   delete fixtures.pack.disabled;
   fixtures.setFailPaymentUpdate(false);
+  fixtures.prices.splice(3);
+  fixtures.plans.splice(2);
   for (const plan of fixtures.plans) {
     plan.credits.enable = true;
     plan.credits.amount = 1000;
@@ -745,6 +755,178 @@ describe('Dodo 真实 SDK 验签', () => {
 
 describe('Dodo 付款、权益和积分', () => {
   it.each([
+    { priceId: 'PROD_month', amount: 990, credits: 200, expected: 400 },
+    { priceId: 'PROD_studio', amount: 3990, credits: 1200, expected: 1400 },
+  ])('同一用户同月再次购买 $priceId，按新付款发积分并抵挡重复回调', async ({
+    priceId,
+    amount,
+    credits,
+    expected,
+  }) => {
+    fixtures.plans[0].credits.amount = 200;
+    const price = {
+      ...fixtures.prices[0],
+      priceId: 'PROD_studio',
+      amount: 3990,
+    };
+    fixtures.prices.push(price);
+    fixtures.plans.push({
+      id: 'studio',
+      isFree: false,
+      isLifetime: false,
+      prices: [price],
+      credits: { enable: true, amount: 1200, expireDays: 30 },
+    });
+    seed();
+    remote(paymentReceipt(), subscriptionRecord());
+    const provider = new DodoProvider();
+    await deliver(provider);
+
+    const second = seed();
+    Object.assign(second, { id: 'sync-2', paymentSyncId: 'sync-2', priceId });
+    const receipt = paymentReceipt();
+    Object.assign(receipt, {
+      payment_id: 'pay_2',
+      subscription_id: 'sub_2',
+      total_amount: amount,
+      created_at: '2026-04-15T12:00:00Z',
+    });
+    receipt.metadata = {
+      ...receipt.metadata,
+      paymentSyncId: 'sync-2',
+      priceId,
+    };
+    const subscription = subscriptionRecord();
+    Object.assign(subscription, {
+      subscription_id: 'sub_2',
+      product_id: priceId,
+      previous_billing_date: receipt.created_at,
+      next_billing_date: '2026-05-15T12:00:00Z',
+      metadata: receipt.metadata,
+    });
+    remote(receipt, subscription);
+    vi.setSystemTime(new Date('2026-04-15T15:00:00Z'));
+    await deliver(
+      provider,
+      event('payment.succeeded', {
+        payment_id: 'pay_2',
+        subscription_id: 'sub_2',
+      })
+    );
+    await deliver(
+      provider,
+      event('subscription.active', {
+        payment_id: null,
+        subscription_id: 'sub_2',
+      })
+    );
+    await deliver(
+      provider,
+      event('payment.succeeded', {
+        payment_id: 'pay_2',
+        subscription_id: 'sub_2',
+      })
+    );
+
+    expect(balance()).toBe(expected);
+    expect(grants()).toHaveLength(2);
+    expect(grants().find((grant) => grant.paymentId === 'pay_2')?.amount).toBe(
+      credits
+    );
+  });
+
+  it('旧月度规则已发过的同一笔付款，切换新规则后也不能再发', async () => {
+    seed();
+    await addCredits({
+      userId: 'user-1',
+      amount: 1000,
+      type: 'SUBSCRIPTION_RENEWAL',
+      description: '旧规则的订阅积分',
+      paymentId: 'pay_1',
+      idempotencyKey: 'monthly:SUBSCRIPTION_RENEWAL:user-1:2026-04',
+    });
+    remote(paymentReceipt(), subscriptionRecord());
+    await deliver(new DodoProvider());
+    expect(balance()).toBe(1000);
+    expect(grants()).toHaveLength(1);
+    expect(grants()[0].idempotencyKey).toBe(
+      'monthly:SUBSCRIPTION_RENEWAL:user-1:2026-04'
+    );
+  });
+
+  it('同一付款连续二十次不同类型回调，只增加一份积分', async () => {
+    seed();
+    remote(paymentReceipt(), subscriptionRecord());
+    const provider = new DodoProvider();
+    const types = [
+      'payment.succeeded',
+      'subscription.active',
+      'subscription.renewed',
+      'subscription.unpaused',
+      'subscription.plan_changed',
+    ];
+    for (let index = 0; index < 20; index++) {
+      await deliver(provider, event(types[index % types.length]));
+    }
+    expect(balance()).toBe(1000);
+    expect(grants()).toHaveLength(1);
+    expect(grants()[0].paymentId).toBe('pay_1');
+  });
+
+  it('同一付款的多个回调同时处理，只增加一份积分', async () => {
+    seed();
+    remote(paymentReceipt(), subscriptionRecord());
+    const provider = new DodoProvider();
+    await Promise.all([
+      deliver(provider),
+      deliver(provider, event('subscription.active')),
+      deliver(provider),
+    ]);
+    expect(balance()).toBe(1000);
+    expect(grants()).toHaveLength(1);
+  });
+
+  it('同一付款的迟到回调跨了月份，也不能再次发放', async () => {
+    seed();
+    remote(paymentReceipt(), subscriptionRecord());
+    const provider = new DodoProvider();
+    await deliver(provider);
+    vi.setSystemTime(new Date('2026-05-02T15:00:00Z'));
+    await deliver(provider);
+    expect(balance()).toBe(1000);
+    expect(grants()).toHaveLength(1);
+  });
+
+  it('付款发放后，原有年付当月检查仍能识别已发额度', async () => {
+    seed().priceId = 'PROD_year';
+    const receipt = paymentReceipt();
+    receipt.total_amount = 9900;
+    const subscription = subscriptionRecord();
+    subscription.product_id = 'PROD_year';
+    subscription.payment_frequency_interval = 'Year';
+    remote(receipt, subscription);
+    await deliver(new DodoProvider());
+    expect(await canAddCreditsByType('user-1', 'SUBSCRIPTION_RENEWAL')).toBe(
+      false
+    );
+    expect(balance()).toBe(1000);
+  });
+
+  it.each([
+    'subscription.active',
+    'subscription.updated',
+  ])('%s 兼容空付款编号并避免重复发积分', async (type) => {
+    seed();
+    remote(paymentReceipt(), subscriptionRecord());
+    const provider = new DodoProvider();
+    await deliver(provider, event(type, { payment_id: null, refund_id: null }));
+    await deliver(provider, event('payment.succeeded'));
+    expect(current()).toMatchObject({ paid: true, status: 'active' });
+    expect(balance()).toBe(1000);
+    expect(grants()).toHaveLength(1);
+  });
+
+  it.each([
     'subscription.active',
     'payment.succeeded',
   ])('首个通知为 %s 均只发一次订阅积分', async (first) => {
@@ -813,6 +995,9 @@ describe('Dodo 付款、权益和积分', () => {
     await deliver(new DodoProvider());
     expect(balance()).toBe(1000);
     expect(current().interval).toBe('year');
+    expect(grants()[0].idempotencyKey).toBe(
+      `yearly:SUBSCRIPTION_RENEWAL:user-1:pay_1:${new Date(receipt.created_at).getTime()}:1`
+    );
   });
 
   it('年付月底购买后每天重复检查，一年恰好发12期，没有第13期', async () => {
@@ -1121,6 +1306,111 @@ describe('Dodo 付款、权益和积分', () => {
 });
 
 describe('Dodo 退款与统一积分事务', () => {
+  it('后台按剩余积分价值退款，成功后收回全部剩余积分，金额取整不留下积分', async () => {
+    seed();
+    fixtures.plans[0].credits.amount = 200;
+    const receipt = paymentReceipt();
+    remote(receipt, subscriptionRecord());
+    const provider = new DodoProvider();
+    await deliver(provider);
+    await consumeCredits({
+      userId: 'user-1',
+      amount: 163,
+      description: '测试已用积分',
+    });
+    const grant = fixtures.state.creditTransaction.find(
+      (row) => row.amount > 0
+    )!;
+    await addCredits({
+      userId: 'user-1',
+      amount: 50,
+      type: 'REGISTER_GIFT',
+      description: '其他赠送积分',
+      idempotencyKey: 'unrelated-gift',
+    });
+    fixtures.state.paymentRefundRequest.push({
+      id: 'request-1',
+      userId: 'user-1',
+      paymentId: 'pay_1',
+      refundId: 'ref_1',
+      mode: 'remaining',
+      amount: 183,
+      currency: 'USD',
+      reclaimByGrant: { [grant.id]: 37 },
+      status: 'pending',
+    });
+    const notification = refund(receipt, 183);
+    await deliver(provider, notification);
+    await deliver(provider, notification);
+    expect(balance()).toBe(50);
+    expect(refunds()).toHaveLength(1);
+    expect(refunds()[0].amount).toBe(-37);
+    expect(current()).toMatchObject({
+      status: 'active',
+      paid: true,
+      cancelAtPeriodEnd: true,
+    });
+    expect(fixtures.state.paymentRefundRequest[0].status).toBe('succeeded');
+  });
+
+  it('退款处理中只预留本单积分，仍可使用其他订单或赠送积分', async () => {
+    seed();
+    remote(paymentReceipt(), subscriptionRecord());
+    await deliver(new DodoProvider());
+    const grant = fixtures.state.creditTransaction.find(
+      (row) => row.amount > 0
+    )!;
+    fixtures.state.paymentRefundRequest.push({
+      id: 'request-1',
+      userId: 'user-1',
+      paymentId: 'pay_1',
+      reclaimByGrant: { [grant.id]: 1000 },
+      status: 'pending',
+    });
+    await addCredits({
+      userId: 'user-1',
+      amount: 50,
+      type: 'REGISTER_GIFT',
+      description: '赠送积分',
+      idempotencyKey: 'other-gift',
+    });
+    await consumeCredits({
+      userId: 'user-1',
+      amount: 50,
+      description: '消耗赠送积分',
+    });
+    expect(grant.remainingAmount).toBe(1000);
+    await expect(
+      consumeCredits({
+        userId: 'user-1',
+        amount: 1,
+        description: '不能消耗退款积分',
+      })
+    ).rejects.toThrow('退款处理中');
+    expect(balance()).toBe(1000);
+  });
+
+  it('后台退款失败后解除积分预留，不扣积分也不撤销权益', async () => {
+    seed();
+    const receipt = paymentReceipt();
+    remote(receipt, subscriptionRecord());
+    const provider = new DodoProvider();
+    await deliver(provider);
+    fixtures.state.paymentRefundRequest.push({
+      id: 'request-1',
+      userId: 'user-1',
+      paymentId: 'pay_1',
+      refundId: 'ref_1',
+      status: 'pending',
+    });
+    refund(receipt, 495);
+    receipt.refunds[0].status = 'failed';
+    await deliver(provider, event('refund.failed', { refund_id: 'ref_1' }));
+    expect(balance()).toBe(1000);
+    expect(current()).toMatchObject({ status: 'active', paid: true });
+    expect(fixtures.state.paymentRefundRequest[0].status).toBe('failed');
+  });
+
   it.each([
     'credit',
     'lifetime',
@@ -1355,8 +1645,23 @@ describe('Dodo 工厂和 Webhook 路由', () => {
     expect(balance()).toBe(1000);
   });
 
-  it('实际 website 配置包含 Dodo 全部七个产品并支持跨支付商反查', async () => {
+  it('三档套餐同时提供月付和取整后的八折年付，并保留旧产品反查', async () => {
     vi.stubEnv('NEXT_PUBLIC_PAYMENT_PROVIDER', 'dodo');
+    vi.stubEnv('NEXT_PUBLIC_DODO_PRODUCT_STARTER_MONTHLY', 'pdt_dodo_starter');
+    vi.stubEnv('NEXT_PUBLIC_DODO_PRODUCT_CREATOR_MONTHLY', 'pdt_dodo_creator');
+    vi.stubEnv('NEXT_PUBLIC_DODO_PRODUCT_STUDIO_MONTHLY', 'pdt_dodo_studio');
+    vi.stubEnv(
+      'NEXT_PUBLIC_DODO_PRODUCT_STARTER_YEARLY',
+      'pdt_dodo_starter_year'
+    );
+    vi.stubEnv(
+      'NEXT_PUBLIC_DODO_PRODUCT_CREATOR_YEARLY',
+      'pdt_dodo_creator_year'
+    );
+    vi.stubEnv(
+      'NEXT_PUBLIC_DODO_PRODUCT_STUDIO_YEARLY',
+      'pdt_dodo_studio_year'
+    );
     vi.stubEnv('NEXT_PUBLIC_DODO_PRODUCT_PRO_MONTHLY', 'pdt_dodo_month');
     vi.stubEnv('NEXT_PUBLIC_DODO_PRODUCT_PRO_YEARLY', 'pdt_dodo_year');
     vi.stubEnv('NEXT_PUBLIC_DODO_PRODUCT_LIFETIME', 'pdt_dodo_lifetime');
@@ -1376,6 +1681,39 @@ describe('Dodo 工厂和 Webhook 路由', () => {
         '@/config/website'
       );
     expect(actual.websiteConfig.payment.provider).toBe('dodo');
+    for (const [name, amount, yearlyAmount, credits] of [
+      ['starter', 990, 9500, 200],
+      ['creator', 1990, 19100, 500],
+      ['studio', 3990, 38300, 1200],
+    ] as const) {
+      const plan = actual.websiteConfig.price.plans[name];
+      expect(plan.credits).toMatchObject({ enable: true, amount: credits });
+      expect(plan.prices).toEqual([
+        {
+          type: 'subscription',
+          priceId: `pdt_dodo_${name}`,
+          amount,
+          currency: 'USD',
+          interval: 'month',
+        },
+        {
+          type: 'subscription',
+          priceId: `pdt_dodo_${name}_year`,
+          disabled: false,
+          amount: yearlyAmount,
+          currency: 'USD',
+          interval: 'year',
+        },
+      ]);
+      expect(actual.findPaymentPriceKey(plan.prices[0].priceId)).toEqual({
+        provider: 'dodo',
+        key: `${name}Monthly`,
+      });
+      expect(actual.findPaymentPriceKey(plan.prices[1].priceId)).toEqual({
+        provider: 'dodo',
+        key: `${name}Yearly`,
+      });
+    }
     expect(
       actual.websiteConfig.price.plans.pro.prices.map((price) => price.priceId)
     ).toEqual(['pdt_dodo_month', 'pdt_dodo_year']);

@@ -69,7 +69,7 @@ export function DeleteAccountCard() {
           // "code": "SESSION_EXPIRED_REAUTHENTICATE_TO_PERFORM_THIS_ACTION",
           // "status": 400, "statusText": "BAD_REQUEST" }
           // set freshAge to 0 to disable session refreshness check for user deletion
-          setError(`${ctx.error.status}: ${ctx.error.message}`);
+          setError(ctx.error.message);
           toast.error(t('fail'));
         },
       }

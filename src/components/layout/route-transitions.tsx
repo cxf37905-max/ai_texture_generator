@@ -4,31 +4,21 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
 type Direction = 'forward' | 'back';
-type NavigationWindow = Window & {
-  navigation?: EventTarget & {
-    currentEntry: { index: number; key: string } | null;
-  };
-};
-type HistoryNavigationEvent = Event & {
-  navigationType: string;
-  canIntercept: boolean;
-  destination: {
-    index: number;
-    key: string;
-    url: string;
-    sameDocument: boolean;
-  };
-  intercept(options: {
-    precommitHandler: () => Promise<void>;
-    handler: () => Promise<void>;
-    scroll: 'manual';
-    focusReset: 'manual';
-  }): void;
-};
-type TransitionNavigation = (navigate: () => void) => boolean;
 
-// 这里只保存浏览器展示回调，不保存页面、业务数据或路由缓存。
-let transitionNavigation: TransitionNavigation | undefined;
+type NavigationWindow = Window & {
+  navigation?: EventTarget & { currentEntry: { index: number } | null };
+};
+
+type TraversalEvent = Event & {
+  navigationType: string;
+  destination: { index: number; url: string; sameDocument: boolean };
+};
+
+interface SlideIntent {
+  pathname: string;
+  direction: Direction;
+  scrollToTop?: boolean;
+}
 
 export function isRouteTransitionUrl(destination: string, current: string) {
   const from = new URL(current);
@@ -50,170 +40,107 @@ export function scrollTransitionDirection(
   viewportHeight: number
 ): Direction {
   const scrollRange = Math.max(0, documentHeight - viewportHeight);
-  // 按新页面进入的位置选择：顶部从下方进入，底部从上方进入。
   return scrollRange > 0 && scrollTop > scrollRange / 2 ? 'back' : 'forward';
-}
-
-export function transitionRoute(navigate: () => void): boolean {
-  return transitionNavigation?.(navigate) ?? false;
 }
 
 export function RouteTransitions() {
   const pathname = usePathname();
   const lastPath = useRef(pathname);
-  const active = useRef<{
-    from: string;
-    release: () => void;
-    committed: Promise<void>;
-    transition?: ViewTransition;
-  } | null>(null);
+  const intent = useRef<SlideIntent | null>(null);
+  const animation = useRef<Animation | null>(null);
 
   useLayoutEffect(() => {
-    // 等路由真正提交 DOM 后再结束快照更新；滚动和焦点仍交给 Next.js。
-    if (active.current && active.current.from !== pathname) {
-      active.current.release();
-    }
+    if (lastPath.current === pathname) return;
     lastPath.current = pathname;
+    const slide = intent.current?.pathname === pathname ? intent.current : null;
+    intent.current = null;
+    animation.current?.cancel();
+
+    // 等 Next.js 完成滚动和焦点处理，再让已到达的页面滑入。
+    queueMicrotask(() => {
+      if (lastPath.current !== pathname) return;
+      if (slide?.scrollToTop)
+        window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const page =
+        document.querySelector('.route-transition-main, #nd-page') ??
+        document.body;
+      const offset = slide?.direction === 'back' ? '-100dvh' : '100dvh';
+      animation.current =
+        page.animate?.(
+          [
+            { transform: `translateY(${offset})` },
+            { transform: 'translateY(0)' },
+          ],
+          { duration: 450, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+        ) ?? null;
+    });
   }, [pathname]);
 
   useEffect(() => {
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const navigation = (window as NavigationWindow).navigation;
-    // 只记本次会话里已知历史项的滚动坐标；不改 history.state，也不保存页面内容。
-    const scrollPositions = new Map<string, [number, number]>();
-    const rememberScroll = () => {
-      const key = navigation?.currentEntry?.key;
-      if (key) scrollPositions.set(key, [window.scrollX, window.scrollY]);
-    };
 
-    const cancelActive = () => {
-      const previous = active.current;
-      active.current = null;
-      previous?.release();
-      previous?.transition?.skipTransition();
-      delete document.documentElement.dataset.routeTransition;
-    };
-
-    const begin = (navigate: () => void, direction: Direction) => {
-      if (!document.startViewTransition || reducedMotion.matches) return false;
-      rememberScroll();
-      cancelActive();
-      let release = () => {};
-      const committed = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const pending = {
-        from: lastPath.current,
-        release,
-        committed,
-        transition: undefined as ViewTransition | undefined,
-      };
-      active.current = pending;
-      document.documentElement.dataset.routeTransition = direction;
-      const transition = document.startViewTransition(() => {
-        navigate();
-        return committed;
-      });
-      pending.transition = transition;
-
-      const cleanup = () => {
-        pending.release();
-        if (active.current !== pending) return;
-        active.current = null;
-        delete document.documentElement.dataset.routeTransition;
-      };
-      // 这是失败兜底，不是导航延迟：慢请求/中断时取消视觉效果，导航照常继续。
-      const deadline = AbortSignal.timeout(4000);
-      const abandon = () => {
-        pending.release();
-        transition.skipTransition();
-        cleanup();
-      };
-      deadline.addEventListener('abort', abandon, { once: true });
-      const finish = () => {
-        deadline.removeEventListener('abort', abandon);
-        cleanup();
-      };
-      void transition.ready.catch(() => {
-        // 浏览器可能因切后台、连续导航或快照不可用而跳过动画，不能阻断路由。
-        abandon();
-      });
-      void transition.finished.then(finish, (error: unknown) => {
-        console.warn('页面过渡已取消，保留正常路由导航：', error);
-        finish();
-      });
-      return true;
-    };
-
-    const navigate = (callback: () => void) =>
-      begin(
-        callback,
-        scrollTransitionDirection(
-          window.scrollY,
-          document.documentElement.scrollHeight,
-          window.innerHeight
-        )
-      );
-    transitionNavigation = navigate;
-
-    const traverse = (notification: Event) => {
-      const event = notification as HistoryNavigationEvent;
-      const previousIndex = navigation?.currentEntry?.index;
-      const position = scrollPositions.get(event.destination.key);
-      // 只增强同文档的历史导航；没有提交前回调时，不接管浏览器历史行为。
+    function rememberClick(event: MouseEvent) {
       if (
-        !('NavigationPrecommitController' in window) ||
-        !document.startViewTransition ||
-        reducedMotion.matches ||
+        event.button !== 0 ||
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof Element)
+      )
+        return;
+      const link = event.target.closest<HTMLAnchorElement>('a[href]');
+      if (
+        !link ||
+        (link.target && link.target !== '_self') ||
+        link.hasAttribute('download') ||
+        !isRouteTransitionUrl(link.href, window.location.href)
+      )
+        return;
+
+      const scrollToTop = link.hasAttribute('data-route-home');
+      intent.current = {
+        pathname: new URL(link.href).pathname,
+        direction: scrollToTop
+          ? 'back'
+          : scrollTransitionDirection(
+              window.scrollY,
+              document.documentElement.scrollHeight,
+              window.innerHeight
+            ),
+        scrollToTop,
+      };
+    }
+
+    function rememberTraversal(notification: Event) {
+      const event = notification as TraversalEvent;
+      const previous = navigation?.currentEntry?.index;
+      if (
         event.navigationType !== 'traverse' ||
-        !event.canIntercept ||
-        !event.cancelable ||
+        previous === undefined ||
         !event.destination.sameDocument ||
-        previousIndex === undefined ||
-        !position ||
         !isRouteTransitionUrl(event.destination.url, window.location.href)
       )
         return;
-      let contentCommitted = Promise.resolve();
-      event.intercept({
-        // 只等浏览器取得旧页快照，不添加固定导航延迟，也不自行重放 popstate。
-        precommitHandler: () =>
-          new Promise<void>((commit) => {
-            if (
-              begin(
-                commit,
-                historyTransitionDirection(
-                  previousIndex,
-                  event.destination.index
-                )
-              )
-            ) {
-              contentCommitted = active.current!.committed;
-            } else {
-              commit();
-            }
-          }),
-        // 仅在历史切换时恢复该历史项的已知坐标，不影响普通导航和同页锚点。
-        handler: async () => {
-          await contentCommitted;
-          window.scrollTo({
-            left: position[0],
-            top: position[1],
-            behavior: 'instant',
-          });
-        },
-        scroll: 'manual',
-        focusReset: 'manual',
-      });
-    };
-    navigation?.addEventListener('navigate', traverse);
+      intent.current = {
+        pathname: new URL(event.destination.url).pathname,
+        direction: historyTransitionDirection(
+          previous,
+          event.destination.index
+        ),
+      };
+    }
+
+    document.addEventListener('click', rememberClick, true);
+    navigation?.addEventListener('navigate', rememberTraversal);
     return () => {
-      navigation?.removeEventListener('navigate', traverse);
-      if (transitionNavigation === navigate) transitionNavigation = undefined;
-      cancelActive();
+      document.removeEventListener('click', rememberClick, true);
+      navigation?.removeEventListener('navigate', rememberTraversal);
+      animation.current?.cancel();
     };
   }, []);
 
-  // 可选的浏览器展示控制器，不包裹、不隐藏也不接管服务端页面内容。
   return null;
 }

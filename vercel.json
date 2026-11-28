@@ -1,5 +1,8 @@
 {
   "buildCommand": "pnpm build",
+  "crons": [
+    { "path": "/api/texture-generation/sync", "schedule": "* * * * *" }
+  ],
   "functions": {
     "src/app/api/**/*": {
       "maxDuration": 300

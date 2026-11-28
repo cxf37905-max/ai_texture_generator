@@ -16,6 +16,7 @@ export function constructMetadata({
   noIndex = false,
   locale,
   pathname,
+  canonical,
 }: {
   title?: string;
   description?: string;
@@ -23,6 +24,7 @@ export function constructMetadata({
   noIndex?: boolean;
   locale?: Locale;
   pathname?: string;
+  canonical?: string;
 } = {}): Metadata {
   title = title || defaultMessages.Metadata.title;
   description = description || defaultMessages.Metadata.description;
@@ -30,9 +32,16 @@ export function constructMetadata({
   const ogImageUrl = getImageUrl(image || '');
 
   // Generate canonical URL from pathname and locale
-  const canonicalUrl = locale
-    ? getUrlWithLocale(pathname || '', locale).replace(/\/$/, '')
+  const pageUrl = locale
+    ? new URL(getUrlWithLocale(pathname || '', locale))
     : undefined;
+  const canonicalUrl =
+    canonical ??
+    (pageUrl
+      ? pageUrl.pathname === '/'
+        ? pageUrl.toString()
+        : pageUrl.toString().replace(/\/$/, '')
+      : undefined);
 
   // Generate hreflang alternates if pathname is provided and we have multiple locales
   const alternates =
@@ -66,11 +75,12 @@ export function constructMetadata({
       site: getBaseUrl(),
     },
     icons: {
-      icon: '/favicon.ico',
-      shortcut: '/favicon-32x32.png',
+      icon: '/texture-studio.svg',
+      shortcut: '/texture-studio.svg',
       apple: '/apple-touch-icon.png',
     },
-    metadataBase: new URL(getBaseUrl()),
+    // 首页已使用完整地址，避免框架删掉根地址末尾的斜杠。
+    metadataBase: pageUrl?.pathname === '/' ? null : new URL(getBaseUrl()),
     manifest: `${getBaseUrl()}/manifest.webmanifest`,
     ...(noIndex && {
       robots: {

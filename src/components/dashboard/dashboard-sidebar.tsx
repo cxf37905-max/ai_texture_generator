@@ -2,6 +2,9 @@
 
 import { SidebarMain } from '@/components/dashboard/sidebar-main';
 import { SidebarUser } from '@/components/dashboard/sidebar-user';
+import { BrandWordmark } from '@/components/layout/brand-wordmark';
+import { Logo } from '@/components/layout/logo';
+import { NavbarPageLink } from '@/components/layout/navbar-page-link';
 import {
   Sidebar,
   SidebarContent,
@@ -13,12 +16,10 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 import { useSidebarLinks } from '@/config/sidebar-config';
-import { LocaleLink } from '@/i18n/navigation';
 import type { SessionUser } from '@/lib/auth-types';
 import { Routes } from '@/routes';
 import { useTranslations } from 'next-intl';
 import type * as React from 'react';
-import { Logo } from '../layout/logo';
 import { UpgradeCard } from './upgrade-card';
 
 type DashboardSidebarProps = React.ComponentProps<typeof Sidebar> & {
@@ -45,16 +46,16 @@ export function DashboardSidebar({ user, ...props }: DashboardSidebarProps) {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton
-              asChild
-              className="data-[slot=sidebar-menu-button]:!p-1.5"
-            >
-              <LocaleLink href={Routes.Root}>
-                <Logo className="size-5" />
-                <span className="truncate font-semibold text-base">
-                  {t('Metadata.name')}
+            <SidebarMenuButton asChild size="lg" className="p-1.5">
+              <NavbarPageLink
+                href={Routes.Root}
+                aria-label={t('Metadata.name')}
+              >
+                <Logo className="size-8 shrink-0" />
+                <span className="group-data-[collapsible=icon]:hidden">
+                  <BrandWordmark name={t('Metadata.name')} />
                 </span>
-              </LocaleLink>
+              </NavbarPageLink>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

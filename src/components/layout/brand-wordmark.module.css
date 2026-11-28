@@ -1,0 +1,38 @@
+.wordmark {
+  display: inline-grid;
+  grid-template-columns: max-content 1fr;
+  align-items: baseline;
+  gap: 2px 4px;
+  font-family: var(--font-inter), sans-serif;
+  white-space: nowrap;
+}
+
+.prefix {
+  grid-area: 2 / 1;
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: 0.08em;
+}
+
+.subject {
+  grid-area: 1 / 1 / 2 / -1;
+  font-size: 24px;
+  font-weight: 850;
+  line-height: 1;
+  letter-spacing: -0.065em;
+}
+
+.accent {
+  color: var(--primary);
+}
+
+.descriptor {
+  grid-area: 2 / 2;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.12em;
+}

@@ -1,59 +1,34 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReactElement } from 'react';
 
 const fixtures = vi.hoisted(() => ({
-  push: vi.fn(),
-  replace: vi.fn(),
-  animate: true,
-  transition: vi.fn(),
+  pathname: '/about',
+  refIndex: 0,
+  refs: [] as { current: unknown }[],
+  cleanup: undefined as (() => void) | undefined,
 }));
 
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: fixtures.push, replace: fixtures.replace }),
-  usePathname: () => '/about',
-}));
-vi.mock('next-intl/navigation', () => ({
-  createNavigation: () => ({ Link: 'a' }),
-}));
-vi.mock('@/i18n/routing', () => ({ routing: {} }));
+vi.mock('next/navigation', () => ({ usePathname: () => fixtures.pathname }));
 vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react')>()),
-  useRef: () => ({ current: null }),
+  useRef: (initial: unknown) => {
+    const index = fixtures.refIndex++;
+    fixtures.refs[index] ??= { current: initial };
+    return fixtures.refs[index];
+  },
+  useLayoutEffect: (effect: () => void) => effect(),
+  useEffect: (effect: () => () => void) => {
+    fixtures.cleanup ??= effect();
+  },
 }));
-vi.mock('@/components/layout/route-transitions', async (importOriginal) => {
-  const actual =
-    await importOriginal<
-      typeof import('@/components/layout/route-transitions')
-    >();
-  return {
-    ...actual,
-    transitionRoute: (navigate: () => void) => {
-      fixtures.transition();
-      if (!fixtures.animate) return false;
-      navigate();
-      return true;
-    },
-  };
-});
 
-import { LocaleLink, RouteLink } from '@/components/layout/locale-link';
 import {
+  RouteTransitions,
   historyTransitionDirection,
   isRouteTransitionUrl,
   scrollTransitionDirection,
 } from '@/components/layout/route-transitions';
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  fixtures.animate = true;
-  vi.stubGlobal('window', { location: { href: 'https://example.com/about' } });
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
-describe('只增强真实的站内页面切换', () => {
+describe('只为站内不同页面记录链接的滑动方向', () => {
   it.each([
     ['/pricing', true],
     ['/zh/about', true],
@@ -73,7 +48,7 @@ describe('只增强真实的站内页面切换', () => {
     );
   });
 
-  it('后退反向、前进正向，不维护另一套历史记录', () => {
+  it('后退反向、前进正向', () => {
     expect(historyTransitionDirection(5, 3)).toBe('back');
     expect(historyTransitionDirection(3, 5)).toBe('forward');
   });
@@ -98,97 +73,101 @@ describe('按离开页面时的滚动位置选择新页面进入方向', () => {
   });
 });
 
-function link(props: Parameters<typeof LocaleLink>[0] = { href: '/pricing' }) {
-  return LocaleLink(props) as ReactElement<{
-    onClick: (event: any) => void;
-    onNavigate: (event: { preventDefault: () => void }) => void;
-    [key: string]: any;
-  }>;
-}
+describe('页面到达后再滑入', () => {
+  const animate = vi.fn<
+    (
+      frames: Keyframe[],
+      options: KeyframeAnimationOptions
+    ) => Pick<Animation, 'cancel'>
+  >(() => ({ cancel: vi.fn() }));
+  const scrollTo = vi.fn();
+  const events = new EventTarget();
 
-describe('保留 next-intl 和 Next Link 的原有契约', () => {
-  it('保留真实 href、预取、ref、目标与下载属性', () => {
-    const ref = vi.fn();
-    const result = link({
-      href: '/pricing',
-      prefetch: false,
-      target: '_blank',
-      download: true,
-      ref,
-    });
-    expect(result.props).toMatchObject({
-      href: '/pricing',
-      prefetch: false,
-      target: '_blank',
-      download: true,
-      ref,
-    });
-    expect(fixtures.push).not.toHaveBeenCalled();
-  });
+  function render(pathname: string) {
+    fixtures.refIndex = 0;
+    fixtures.pathname = pathname;
+    RouteTransitions();
+  }
 
-  it('使用最终本地化 href 导航，保留 scroll 配置', () => {
-    const result = link({ href: '/pricing', scroll: false });
-    result.props.onClick({
-      currentTarget: { href: 'https://example.com/zh/pricing' },
-    });
-    const preventDefault = vi.fn();
-    result.props.onNavigate({ preventDefault });
-    expect(fixtures.push).toHaveBeenCalledWith(
-      'https://example.com/zh/pricing',
-      { scroll: false }
-    );
-    expect(preventDefault).toHaveBeenCalledOnce();
-  });
-
-  it('replace 不变成 push', () => {
-    const result = link({ href: '/pricing', replace: true });
-    result.props.onClick({
-      currentTarget: { href: 'https://example.com/pricing' },
-    });
-    result.props.onNavigate({ preventDefault: vi.fn() });
-    expect(fixtures.replace).toHaveBeenCalledOnce();
-    expect(fixtures.push).not.toHaveBeenCalled();
-  });
-
-  it('缺少浏览器支持或减少动态效果时，让 Next Link 正常导航', () => {
-    fixtures.animate = false;
-    const result = link();
-    result.props.onClick({
-      currentTarget: { href: 'https://example.com/pricing' },
-    });
-    const preventDefault = vi.fn();
-    result.props.onNavigate({ preventDefault });
-    expect(preventDefault).not.toHaveBeenCalled();
-    expect(fixtures.push).not.toHaveBeenCalled();
-  });
-
-  it('原调用方取消导航时不覆盖它的决定', () => {
-    const result = link({
-      href: '/pricing',
-      onNavigate: (event) => event.preventDefault(),
-    });
-    result.props.onClick({
-      currentTarget: { href: 'https://example.com/pricing' },
-    });
-    result.props.onNavigate({ preventDefault: vi.fn() });
-    expect(fixtures.transition).not.toHaveBeenCalled();
-    expect(fixtures.push).not.toHaveBeenCalled();
-  });
-
-  it('保留原点击处理器，不为同页锚点创建过渡', () => {
-    const onClick = vi.fn();
-    const result = link({ href: '/about#pricing', onClick });
-    const click = {
-      currentTarget: { href: 'https://example.com/about#pricing' },
+  function click(pathname: string, isHome = false) {
+    const event = new Event('click');
+    const link = {
+      href: `https://example.com${pathname}`,
+      target: '',
+      hasAttribute: (name: string) => name === 'data-route-home' && isHome,
     };
-    result.props.onClick(click);
-    result.props.onNavigate({ preventDefault: vi.fn() });
-    expect(onClick).toHaveBeenCalledWith(click);
-    expect(fixtures.transition).not.toHaveBeenCalled();
+    Object.defineProperties(event, {
+      button: { value: 0 },
+      target: { value: { closest: () => link } },
+    });
+    events.dispatchEvent(event);
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fixtures.refs = [];
+    vi.stubGlobal('Element', Object);
+    vi.stubGlobal('window', {
+      location: { href: 'https://example.com/about' },
+      scrollY: 1800,
+      innerHeight: 1000,
+      scrollTo,
+      matchMedia: () => ({ matches: false }),
+    });
+    vi.stubGlobal('document', {
+      documentElement: { scrollHeight: 3000 },
+      querySelector: () => ({ animate }),
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+    });
+    render('/about');
   });
 
-  it('Fumadocs 使用原始 href，不重复添加语言前缀', () => {
-    const result = RouteLink({ href: '/zh/docs/config' });
-    expect(result.props.href).toBe('/zh/docs/config');
+  afterEach(() => {
+    fixtures.cleanup?.();
+    fixtures.cleanup = undefined;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('初次打开和同一页面内操作不触发滑入', async () => {
+    click('/about#details');
+    render('/about');
+    await Promise.resolve();
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it('等待数秒的页面到达后也会按原方向滑入', async () => {
+    vi.useFakeTimers();
+    click('/pricing');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(animate).not.toHaveBeenCalled();
+    render('/pricing');
+    await Promise.resolve();
+    expect(animate).toHaveBeenCalledWith(
+      [{ transform: 'translateY(-100dvh)' }, { transform: 'translateY(0)' }],
+      expect.objectContaining({ duration: 450 })
+    );
+  });
+
+  it('品牌图标回到首页时回到页首并从上方滑入', async () => {
+    click('/', true);
+    render('/');
+    await Promise.resolve();
+    expect(scrollTo).toHaveBeenCalledWith({
+      top: 0,
+      left: 0,
+      behavior: 'instant',
+    });
+    expect(animate.mock.calls[0]?.[0]).toEqual([
+      { transform: 'translateY(-100dvh)' },
+      { transform: 'translateY(0)' },
+    ]);
+  });
+
+  it('通过按钮切换页面也会滑入', async () => {
+    render('/auth/login');
+    await Promise.resolve();
+    expect(animate).toHaveBeenCalledOnce();
   });
 });

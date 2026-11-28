@@ -1,0 +1,184 @@
+{
+  "rim": {
+    "current": {
+      "file": "prepared/v2/rim-current-e797c7f794f282b8.bin",
+      "bytes": 16676860,
+      "vertices": 623457,
+      "triangles": 1223798
+    },
+    "original": {
+      "file": "prepared/v2/rim-original-16d6fc0e8d987e48.bin",
+      "bytes": 297205,
+      "vertices": 9918,
+      "triangles": 16440
+    }
+  },
+  "jacket": {
+    "current": {
+      "file": "prepared/v2/jacket-current-3390249139407494.bin",
+      "bytes": 17974544,
+      "vertices": 666911,
+      "triangles": 1309545
+    },
+    "original": {
+      "file": "prepared/v2/jacket-original-ce679b91946c52cb.bin",
+      "bytes": 190736,
+      "vertices": 6284,
+      "triangles": 8968
+    }
+  },
+  "storage-chest": {
+    "current": {
+      "file": "prepared/v2/storage-chest-current-96f2c6281cea61d1.bin",
+      "bytes": 22878573,
+      "vertices": 1027010,
+      "triangles": 2023154
+    },
+    "original": {
+      "file": "prepared/v2/storage-chest-original-82f62f2fdfe4345a.bin",
+      "bytes": 141361,
+      "vertices": 4686,
+      "triangles": 6576
+    }
+  },
+  "chair": {
+    "current": {
+      "file": "prepared/v2/chair-current-1ffaf1e44bb6749c.bin",
+      "bytes": 16256751,
+      "vertices": 623322,
+      "triangles": 1222902
+    },
+    "original": {
+      "file": "prepared/v2/chair-original-1ecdb7ebd0ee3e6c.bin",
+      "bytes": 126949,
+      "vertices": 4203,
+      "triangles": 6148
+    }
+  },
+  "versailles-pedestal": {
+    "current": {
+      "file": "prepared/v2/versailles-pedestal-current-211cf8c790d3c5c6.bin",
+      "bytes": 19527158,
+      "vertices": 715005,
+      "triangles": 1423214
+    },
+    "original": {
+      "file": "prepared/v2/versailles-pedestal-original-ace9749658c036f1.bin",
+      "bytes": 904376,
+      "vertices": 30941,
+      "triangles": 60160
+    }
+  },
+  "namaqualand-boulder-03": {
+    "current": {
+      "file": "prepared/v2/namaqualand-boulder-03-current-fc0caa4046caf809.bin",
+      "bytes": 14780253,
+      "vertices": 507409,
+      "triangles": 1008837
+    },
+    "original": {
+      "file": "prepared/v2/namaqualand-boulder-03-original-61d2f18652d2f68d.bin",
+      "bytes": 1113859,
+      "vertices": 33166,
+      "triangles": 64826
+    }
+  },
+  "sphere": {
+    "current": {
+      "file": "prepared/v2/sphere-current-272883dd2344f519.bin",
+      "bytes": 4707365,
+      "vertices": 251001,
+      "triangles": 499000
+    },
+    "original": {
+      "file": "prepared/v2/sphere-original-d2bf6b1c447a797e.bin",
+      "bytes": 11571,
+      "vertices": 561,
+      "triangles": 960
+    }
+  },
+  "tyre": {
+    "current": {
+      "file": "prepared/v2/tyre-current-0404ca74ea5b96f1.bin",
+      "bytes": 15811470,
+      "vertices": 611812,
+      "triangles": 1202860
+    },
+    "original": {
+      "file": "prepared/v2/tyre-original-4bdb5a529077ce87.bin",
+      "bytes": 59956,
+      "vertices": 2090,
+      "triangles": 2880
+    }
+  },
+  "carton": {
+    "current": {
+      "file": "prepared/v2/carton-current-a6052b8cda3fd6dc.bin",
+      "bytes": 10811131,
+      "vertices": 406900,
+      "triangles": 810350
+    },
+    "original": {
+      "file": "prepared/v2/carton-original-c58a93308de5a1c6.bin",
+      "bytes": 265131,
+      "vertices": 8757,
+      "triangles": 16952
+    }
+  },
+  "ceramic-vase": {
+    "current": {
+      "file": "prepared/v2/ceramic-vase-current-51cb57bba03f9d23.bin",
+      "bytes": 15518521,
+      "vertices": 585481,
+      "triangles": 1164504
+    },
+    "original": {
+      "file": "prepared/v2/ceramic-vase-original-c35859c1de76dda7.bin",
+      "bytes": 164390,
+      "vertices": 5614,
+      "triangles": 10296
+    }
+  },
+  "plane": {
+    "current": {
+      "file": "prepared/v2/plane-current-6df9f10c45d09edb.bin",
+      "bytes": 2731427,
+      "vertices": 251001,
+      "triangles": 500000
+    },
+    "original": {
+      "file": "prepared/v2/plane-original-7c56ce0395fed7b8.bin",
+      "bytes": 808,
+      "vertices": 4,
+      "triangles": 2
+    }
+  },
+  "bull-head": {
+    "current": {
+      "file": "prepared/v2/bull-head-current-8dbe8a13435c7e0f.bin",
+      "bytes": 15574957,
+      "vertices": 583336,
+      "triangles": 1157151
+    },
+    "original": {
+      "file": "prepared/v2/bull-head-original-8a353877df7e9a31.bin",
+      "bytes": 281342,
+      "vertices": 9322,
+      "triangles": 17148
+    }
+  },
+  "namaqualand-boulder-04": {
+    "current": {
+      "file": "prepared/v2/namaqualand-boulder-04-current-b51bdeec31de1b2f.bin",
+      "bytes": 13911132,
+      "vertices": 480125,
+      "triangles": 955014
+    },
+    "original": {
+      "file": "prepared/v2/namaqualand-boulder-04-original-b2e88d51f0f76660.bin",
+      "bytes": 1000959,
+      "vertices": 30165,
+      "triangles": 59066
+    }
+  }
+}

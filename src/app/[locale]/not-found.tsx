@@ -14,7 +14,7 @@ export default function NotFound() {
   const t = useTranslations('NotFoundPage');
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-8">
+    <div className="route-transition-main flex min-h-screen flex-col items-center justify-center gap-8">
       <Logo className="size-12" />
 
       <h1 className="text-4xl font-bold">{t('title')}</h1>

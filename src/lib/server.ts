@@ -12,6 +12,8 @@ import { auth } from './auth';
 export const getSession = cache(async () => {
   const session = await auth.api.getSession({
     headers: await headers(),
+    // 权限判断读取数据库中的最新身份，避免使用修改角色前的缓存。
+    query: { disableCookieCache: true },
   });
 
   return session;

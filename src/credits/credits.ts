@@ -1,7 +1,12 @@
 import { randomUUID } from 'crypto';
 import { websiteConfig } from '@/config/website';
 import { getDb } from '@/db';
-import { creditTransaction, payment, userCredit } from '@/db/schema';
+import {
+  creditTransaction,
+  payment,
+  paymentRefundRequest,
+  userCredit,
+} from '@/db/schema';
 import type { Payment } from '@/db/types';
 import {
   findConfiguredPriceById,
@@ -27,6 +32,11 @@ import {
   getYearlyCreditKey,
   getYearlyCreditPeriods,
 } from './yearly-credit-periods';
+import {
+  type RefundCreditDetails,
+  readRefundCreditDetails as refundCreditDetails,
+  refundDetailsPrefix,
+} from './refund-credit-details';
 
 type CreditDatabase = Awaited<ReturnType<typeof getDb>>;
 export type CreditDatabaseTransaction = Parameters<
@@ -42,42 +52,6 @@ async function lockUserCredits(tx: CreditDatabaseTransaction, userId: string) {
 function getMonthlyCreditKey(type: string, userId: string, date = new Date()) {
   const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
   return `monthly:${type}:${userId}:${month}`;
-}
-
-type RefundCreditDetails = {
-  paymentRecordId: string;
-  originalAmount: number;
-  refundedAmount: number;
-  fullRefund: boolean;
-  reclaimedByGrant: Record<string, number>;
-};
-
-const refundDetailsPrefix = '\n退款记账：';
-
-function refundCreditDetails(
-  description: string | null
-): RefundCreditDetails | null {
-  if (!description) return null;
-  const index = description.indexOf(refundDetailsPrefix);
-  if (index < 0) return null;
-  const details = JSON.parse(
-    description.slice(index + refundDetailsPrefix.length)
-  ) as RefundCreditDetails;
-  if (
-    !details.paymentRecordId ||
-    !Number.isSafeInteger(details.originalAmount) ||
-    details.originalAmount <= 0 ||
-    !Number.isSafeInteger(details.refundedAmount) ||
-    details.refundedAmount <= 0 ||
-    details.refundedAmount > details.originalAmount ||
-    typeof details.fullRefund !== 'boolean' ||
-    !details.reclaimedByGrant ||
-    Object.values(details.reclaimedByGrant).some(
-      (amount) => !Number.isSafeInteger(amount) || amount < 0
-    )
-  )
-    throw new Error('数据库退款记账信息无效');
-  return details;
 }
 
 // 付款、退款和消耗共用用户事务锁；退款只回收原付款对应的未使用积分。
@@ -118,7 +92,14 @@ export async function applyRecordedPaymentRefund(
       );
       const deduction = Math.min(
         remaining,
-        details.fullRefund ? remaining : Math.max(0, target - previous)
+        details.fullRefund
+          ? remaining
+          : Math.max(
+              0,
+              (details.reclaimByGrant
+                ? (details.reclaimByGrant[grant.id] ?? 0)
+                : target) - previous
+            )
       );
       if (!deduction) continue;
       await tx
@@ -193,6 +174,7 @@ export async function settlePaymentRefund(input: {
   legacyPaymentIds?: string[];
   transaction?: CreditDatabaseTransaction;
   processedAt?: Date;
+  reclaimByGrant?: Record<string, number>;
 }) {
   const { record, paymentId, originalAmount, refundedAmount } = input;
   if (
@@ -259,6 +241,9 @@ export async function settlePaymentRefund(input: {
         refundedAmount,
         fullRefund: Boolean(fullRefund),
         reclaimedByGrant: {},
+        ...(input.reclaimByGrant
+          ? { reclaimByGrant: input.reclaimByGrant }
+          : {}),
       };
       await tx.insert(creditTransaction).values({
         id: randomUUID(),
@@ -272,6 +257,20 @@ export async function settlePaymentRefund(input: {
           refundDetailsPrefix +
           JSON.stringify(details),
       });
+    }
+    if (duplicate && input.reclaimByGrant) {
+      const details = refundCreditDetails(duplicate.description);
+      if (!details) throw new Error(`退款积分记账缺失：${input.refundId}`);
+      details.reclaimByGrant = input.reclaimByGrant;
+      await tx
+        .update(creditTransaction)
+        .set({
+          description:
+            (duplicate.description ?? '').split(refundDetailsPrefix)[0] +
+            refundDetailsPrefix +
+            JSON.stringify(details),
+        })
+        .where(eq(creditTransaction.id, duplicate.id));
     }
     await applyRecordedPaymentRefund(tx, record.userId, paymentId);
     const affectsAccess =
@@ -581,19 +580,30 @@ export async function consumeCredits({
   userId,
   amount,
   description,
+  transaction,
+  idempotencyKey,
 }: {
   userId: string;
   amount: number;
   description: string;
+  transaction?: CreditDatabaseTransaction;
+  idempotencyKey?: string;
 }) {
   if (!userId || !description || !Number.isInteger(amount) || amount <= 0) {
     throw new Error(`Invalid credit consumption for user ${userId}: ${amount}`);
   }
 
-  const db = await getDb();
   const now = new Date();
-  await db.transaction(async (tx) => {
+  const consumeInTransaction = async (tx: CreditDatabaseTransaction) => {
     await lockUserCredits(tx, userId);
+    if (idempotencyKey) {
+      const [previous] = await tx
+        .select({ id: creditTransaction.id })
+        .from(creditTransaction)
+        .where(eq(creditTransaction.idempotencyKey, idempotencyKey))
+        .limit(1);
+      if (previous) return;
+    }
 
     const balances = await tx
       .select({ id: userCredit.id, currentCredits: userCredit.currentCredits })
@@ -632,8 +642,36 @@ export async function consumeCredits({
         asc(creditTransaction.createdAt)
       );
 
+    const refundReservations = await tx
+      .select()
+      .from(paymentRefundRequest)
+      .where(
+        and(
+          eq(paymentRefundRequest.userId, userId),
+          inArray(paymentRefundRequest.status, [
+            'submitting',
+            'pending',
+            'review',
+            'unknown',
+          ])
+        )
+      );
+    const reservedGrantIds = new Set(
+      refundReservations.flatMap((request) =>
+        Object.keys(request.reclaimByGrant)
+      )
+    );
+    const spendable = transactions.filter(
+      (entry) => !reservedGrantIds.has(entry.id)
+    );
+    if (
+      spendable.reduce((sum, entry) => sum + (entry.remainingAmount ?? 0), 0) <
+        amount &&
+      reservedGrantIds.size
+    )
+      throw new Error('部分积分正在退款处理中，暂时不能使用这些积分');
     let remainingToDeduct = amount;
-    for (const transaction of transactions) {
+    for (const transaction of spendable) {
       if (remainingToDeduct <= 0) break;
       const remainingAmount = transaction.remainingAmount ?? 0;
       const deductFromThis = Math.min(remainingAmount, remainingToDeduct);
@@ -663,8 +701,12 @@ export async function consumeCredits({
       type: CREDIT_TRANSACTION_TYPE.USAGE,
       amount: -amount,
       description,
+      idempotencyKey,
     });
-  });
+  };
+  if (transaction) return consumeInTransaction(transaction);
+  const db = await getDb();
+  return db.transaction(consumeInTransaction);
 }
 
 /**
@@ -903,6 +945,43 @@ export async function addSubscriptionCredits(
       paymentId,
       transaction
     );
+  }
+
+  // 所有支付商共用订单防重；旧月度记录也按付款编号识别，避免切换规则后重复发放。
+  if (paymentId) {
+    const { amount: credits, expireDays } = pricePlan.credits;
+    const grantPaymentCredits = async (tx: CreditDatabaseTransaction) => {
+      await lockUserCredits(tx, userId);
+      const [existing] = await tx
+        .select({ id: creditTransaction.id })
+        .from(creditTransaction)
+        .where(
+          and(
+            eq(creditTransaction.userId, userId),
+            eq(creditTransaction.paymentId, paymentId),
+            eq(
+              creditTransaction.type,
+              CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL
+            )
+          )
+        )
+        .limit(1);
+      if (existing) return false;
+
+      return addCredits({
+        userId,
+        amount: credits,
+        type: CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL,
+        description: `Subscription renewal credits: ${credits} for ${grantDate.getFullYear()}-${grantDate.getMonth() + 1}`,
+        paymentId,
+        transaction: tx,
+        idempotencyKey: `payment:${CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL}:${userId}:${paymentId}`,
+        expireDays,
+      });
+    };
+    if (transaction) return grantPaymentCredits(transaction);
+    const db = await getDb();
+    return db.transaction(grantPaymentCredits);
   }
 
   const month = grantDate.getMonth() + 1;

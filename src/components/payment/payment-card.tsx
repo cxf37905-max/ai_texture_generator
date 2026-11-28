@@ -88,7 +88,12 @@ export function PaymentCard() {
       // Async function to handle cache invalidation and redirect
       const handleRedirect = async () => {
         // Invalidate relevant cache based on callback destination
-        if (callback === Routes.SettingsCredits) {
+        if (callback === Routes.Root) {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['credits'] }),
+            queryClient.invalidateQueries({ queryKey: ['payment'] }),
+          ]);
+        } else if (callback === Routes.SettingsCredits) {
           // Invalidate and refetch credits related queries
           await queryClient.invalidateQueries({
             queryKey: ['credits'],

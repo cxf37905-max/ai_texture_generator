@@ -28,15 +28,19 @@ import * as z from 'zod';
 import { Captcha } from '../shared/captcha';
 import { SocialLoginButton } from './social-login-button';
 
+const MIN_PASSWORD_LENGTH = 8;
+
 interface RegisterFormProps {
   callbackUrl?: string;
   className?: string;
+  onAuthenticated?: () => void;
   onSwitchToLogin?: () => void;
 }
 
 export const RegisterForm = ({
   callbackUrl: propCallbackUrl,
   className,
+  onAuthenticated,
   onSwitchToLogin,
 }: RegisterFormProps) => {
   const t = useTranslations('AuthPage.register');
@@ -71,9 +75,12 @@ export const RegisterForm = ({
     email: z.email({
       message: t('emailRequired'),
     }),
-    password: z.string().min(1, {
-      message: t('passwordRequired'),
-    }),
+    password: z
+      .string()
+      .min(1, { message: t('passwordRequired') })
+      .min(MIN_PASSWORD_LENGTH, {
+        message: t('passwordMinLength', { min: MIN_PASSWORD_LENGTH }),
+      }),
     name: z.string().min(1, {
       message: t('nameRequired'),
     }),
@@ -125,10 +132,6 @@ export const RegisterForm = ({
       }
     }
 
-    // 1. if requireEmailVerification is true, callbackURL will be used in the verification email,
-    // the user will be redirected to the callbackURL after the email is verified.
-    // 2. if requireEmailVerification is false, the user will not be redirected to the callbackURL,
-    // we should redirect to the callbackURL manually in the onSuccess callback.
     await authClient.signUp.email(
       {
         email: values.email,
@@ -147,11 +150,7 @@ export const RegisterForm = ({
           // console.log('register, response:', ctx.response);
           setIsPending(false);
         },
-        onSuccess: (ctx) => {
-          // sign up success, user information stored in ctx.data
-          // console.log("register, success:", ctx.data);
-          setSuccess(t('checkEmail'));
-
+        onSuccess: () => {
           // add affonso affiliate when provider is affonso
           // https://affonso.io/app/affiliate-program/connect
           if (
@@ -160,11 +159,19 @@ export const RegisterForm = ({
           ) {
             window.Affonso.signup(values.email);
           }
+
+          if (websiteConfig.auth.requireEmailVerification) {
+            setSuccess(t('checkEmail'));
+          } else if (onAuthenticated) {
+            onAuthenticated();
+          } else {
+            window.location.assign(callbackUrl);
+          }
         },
         onError: (ctx) => {
           // sign up fail, display the error message
           // console.error('register, error:', ctx.error);
-          setError(`${ctx.error.status}: ${ctx.error.message}`);
+          setError(ctx.error.message);
           // Reset captcha on registration error
           if (captchaConfigured) {
             resetCaptcha();

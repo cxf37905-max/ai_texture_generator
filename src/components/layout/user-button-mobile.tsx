@@ -1,6 +1,6 @@
 'use client';
 
-import { UserAvatar } from '@/components/layout/user-avatar';
+import { NavbarUserAvatar } from '@/components/layout/navbar-user-avatar';
 import {
   Drawer,
   DrawerContent,
@@ -20,12 +20,12 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 interface UserButtonProps {
-  user: User;
+  user: User & { role?: string | null };
 }
 
 export function UserButtonMobile({ user }: UserButtonProps) {
   const t = useTranslations();
-  const avatarLinks = useAvatarLinks();
+  const avatarLinks = useAvatarLinks(user.role);
   const localeRouter = useLocaleRouter();
   const [open, setOpen] = useState(false);
   const closeDrawer = () => {
@@ -50,11 +50,7 @@ export function UserButtonMobile({ user }: UserButtonProps) {
   return (
     <Drawer open={open} onClose={closeDrawer}>
       <DrawerTrigger onClick={() => setOpen(true)}>
-        <UserAvatar
-          name={user.name}
-          image={user.image}
-          className="size-8 border"
-        />
+        <NavbarUserAvatar user={user} className="size-8 border" />
       </DrawerTrigger>
       <DrawerPortal>
         <DrawerOverlay className="fixed inset-0 z-40 bg-background/50" />
@@ -66,11 +62,7 @@ export function UserButtonMobile({ user }: UserButtonProps) {
             <DrawerTitle />
           </DrawerHeader>
           <div className="flex items-center justify-start gap-4 p-2">
-            <UserAvatar
-              name={user.name}
-              image={user.image}
-              className="size-8 border"
-            />
+            <NavbarUserAvatar user={user} className="size-8 border" />
             <div className="flex flex-col">
               <p className="font-medium">{user.name}</p>
               <p className="w-52 truncate text-muted-foreground">

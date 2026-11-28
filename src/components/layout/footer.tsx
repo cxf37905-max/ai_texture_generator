@@ -1,132 +1,75 @@
-'use client';
-
+import { BrandWordmark } from '@/components/layout/brand-wordmark';
 import Container from '@/components/layout/container';
 import { Logo } from '@/components/layout/logo';
-import BuiltWithButton from '@/components/shared/built-with-button';
-import { useFooterLinks } from '@/config/footer-config';
-import { useSocialLinks } from '@/config/social-config';
-import { LocaleLink, useLocalePathname } from '@/i18n/navigation';
-import { cn } from '@/lib/utils';
+import { TextureGeneratorLink } from '@/components/layout/texture-generator-link';
+import { websiteConfig } from '@/config/website';
+import { LocaleLink } from '@/i18n/navigation';
 import { Routes } from '@/routes';
+import { ArrowUpRight } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import type React from 'react';
 
-export function Footer({ className }: React.HTMLAttributes<HTMLElement>) {
+const legalLinkClass =
+  'text-xs text-muted-foreground transition-colors hover:text-foreground';
+const actionLinkClass =
+  'flex items-center justify-between gap-4 py-1.5 text-sm transition-colors hover:text-foreground';
+
+export function Footer() {
   const t = useTranslations();
-  const footerLinks = useFooterLinks();
-  const socialLinks = useSocialLinks();
-  const localePathname = useLocalePathname();
+  const supportEmail = websiteConfig.legal.supportEmail;
+  const brandName = t('Metadata.name');
 
   return (
-    <footer className={cn('border-t', className)}>
-      <Container className="px-4">
-        <div className="grid grid-cols-2 gap-8 py-16 md:grid-cols-5">
-          <div className="flex flex-col items-start col-span-full md:col-span-2">
-            <div className="space-y-4">
-              {/* logo and name */}
-              <div className="items-center space-x-2 flex">
-                <Logo />
-                <span className="text-xl font-semibold">
-                  {t('Metadata.name')}
-                </span>
-              </div>
-
-              {/* tagline */}
-              <p className="text-muted-foreground text-base py-2 md:pr-12">
-                {t('Marketing.footer.tagline')}
-              </p>
-
-              {/* social links */}
-              <nav
-                aria-label="Social links"
-                className="flex items-center gap-4 py-2"
-              >
-                <div className="flex items-center gap-2">
-                  {socialLinks?.map((link) => (
-                    <a
-                      key={link.title}
-                      href={link.href || '#'}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label={link.title}
-                      className="border border-border inline-flex size-8 items-center
-                          justify-center rounded-full hover:bg-primary/10 hover:text-primary hover:border-primary/30 transition-all duration-200"
-                    >
-                      {link.icon ? link.icon : null}
-                    </a>
-                  ))}
-                </div>
-              </nav>
-
-              {/* built with button */}
-              <BuiltWithButton />
+    <footer className="border-t bg-background">
+      <Container className="max-w-[1328px] px-[18px] sm:px-6">
+        <div className="flex flex-col gap-6 py-8 sm:flex-row sm:justify-between sm:gap-8 sm:py-11">
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Logo />
+              <BrandWordmark name={brandName} />
             </div>
+            <p className="max-w-xl text-sm leading-relaxed text-muted-foreground">
+              {t('Marketing.footer.tagline')}
+            </p>
           </div>
 
-          {/* footer links */}
-          {footerLinks?.map((section) => (
-            <div
-              key={section.title}
-              className="col-span-1 md:col-span-1 items-start"
+          <div className="w-full max-w-64">
+            <a
+              href={`mailto:${supportEmail}`}
+              className={`${actionLinkClass} text-muted-foreground`}
             >
-              <span className="text-sm font-semibold uppercase">
-                {section.title}
-              </span>
-              <ul className="mt-4 list-inside space-y-3">
-                {section.items?.map(
-                  (item) =>
-                    item.href && (
-                      <li key={item.title}>
-                        <LocaleLink
-                          href={item.href || '#'}
-                          target={item.external ? '_blank' : undefined}
-                          className={cn(
-                            'text-sm text-muted-foreground transition-colors duration-150 hover:text-primary',
-                            !item.external &&
-                              !item.href.includes('#') &&
-                              (item.href === '/'
-                                ? localePathname === '/'
-                                : localePathname.startsWith(item.href)) &&
-                              'font-semibold text-primary'
-                          )}
-                        >
-                          {item.title}
-                        </LocaleLink>
-                      </li>
-                    )
-                )}
-              </ul>
-            </div>
-          ))}
+              <span className="wrap-anywhere">{supportEmail}</span>
+              <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />
+            </a>
+            <TextureGeneratorLink
+              className={`${actionLinkClass} font-medium text-primary`}
+            >
+              {t('Marketing.footer.createTexture')}
+              <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />
+            </TextureGeneratorLink>
+            <LocaleLink href={Routes.Pricing} className={actionLinkClass}>
+              {t('Marketing.navbar.pricing.title')}
+              <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />
+            </LocaleLink>
+          </div>
         </div>
-      </Container>
 
-      <div className="border-t py-8">
-        <Container className="flex flex-col gap-5 px-4 sm:flex-row sm:items-center sm:justify-between">
-          <span className="text-muted-foreground text-sm">
-            &copy; {new Date().getFullYear()} {t('Metadata.name')}. All Rights
-            Reserved.
+        <div className="flex flex-col gap-3 border-t py-4 sm:flex-row sm:items-center sm:justify-between">
+          <span className="text-xs text-muted-foreground">
+            &copy; {new Date().getFullYear()} {brandName}
           </span>
-
           <nav
             aria-label={t('Marketing.footer.legal.title')}
-            className="flex items-center gap-x-5"
+            className="flex flex-wrap gap-x-5 gap-y-2"
           >
-            <LocaleLink
-              href={Routes.PrivacyPolicy}
-              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
-            >
+            <LocaleLink href={Routes.PrivacyPolicy} className={legalLinkClass}>
               {t('Marketing.footer.legal.items.privacyPolicy')}
             </LocaleLink>
-            <LocaleLink
-              href={Routes.TermsOfService}
-              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
-            >
+            <LocaleLink href={Routes.TermsOfService} className={legalLinkClass}>
               {t('Marketing.footer.legal.items.termsOfService')}
             </LocaleLink>
           </nav>
-        </Container>
-      </div>
+        </div>
+      </Container>
     </footer>
   );
 }

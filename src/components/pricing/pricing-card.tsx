@@ -5,6 +5,7 @@ import {
   Card,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
@@ -12,6 +13,7 @@ import { useCurrentUser } from '@/hooks/use-current-user';
 import { useMounted } from '@/hooks/use-mounted';
 import { LocaleLink, useLocalePathname } from '@/i18n/navigation';
 import { formatPrice } from '@/lib/formatter';
+import { aiTextureCreditCosts } from '@/lib/textures/ai-texture-pricing';
 import { cn } from '@/lib/utils';
 import { Routes } from '@/routes';
 import {
@@ -56,6 +58,7 @@ function getPriceForPlan(
 
   // non-free plans must have a price
   return plan.prices.find((price) => {
+    if (price.disabled) return false;
     if (paymentType === PaymentTypes.ONE_TIME) {
       return price.type === PaymentTypes.ONE_TIME;
     }
@@ -103,17 +106,34 @@ export function PricingCard({
   }
 
   // check if plan is not free and has a price
-  const isPaidPlan = !plan.isFree && !!price;
+  const canCheckout = !plan.isFree && Boolean(price?.priceId);
   // check if plan has a trial period, period is greater than 0
   const hasTrialPeriod = price?.trialPeriodDays && price.trialPeriodDays > 0;
+  const monthlyPrice = plan.prices.find(
+    (item) =>
+      !item.disabled &&
+      item.type === PaymentTypes.SUBSCRIPTION &&
+      item.interval === PlanIntervals.MONTH &&
+      item.currency === price?.currency
+  );
+  const originalYearlyAmount =
+    price?.interval === PlanIntervals.YEAR &&
+    monthlyPrice &&
+    monthlyPrice.amount * 12 > price.amount
+      ? monthlyPrice.amount * 12
+      : undefined;
+  const monthlyCredits =
+    price?.type === PaymentTypes.SUBSCRIPTION && plan.credits?.enable
+      ? plan.credits.amount
+      : 0;
 
   return (
     <Card
+      data-plan={plan.id}
       className={cn(
         'flex flex-col h-full overflow-visible',
         plan.popular && 'relative',
-        isCurrentPlan &&
-          'border-blue-500 shadow-lg shadow-blue-100 dark:shadow-blue-900/20',
+        isCurrentPlan && 'border-primary shadow-lg shadow-primary/10',
         className
       )}
     >
@@ -134,7 +154,7 @@ export function PricingCard({
         <div className="absolute -top-3.5 left-1/2 transform -translate-x-1/2">
           <Badge
             variant="default"
-            className="bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-100 border-blue-200 dark:border-blue-800"
+            className="bg-accent text-accent-foreground border-primary/30"
           >
             {t('currentPlan')}
           </Badge>
@@ -147,25 +167,96 @@ export function PricingCard({
         </CardTitle>
 
         {/* show price and price label */}
-        <div className="flex items-baseline gap-2">
+        <div className="flex flex-wrap items-baseline gap-2">
           <span className="my-4 block text-4xl font-semibold">
             {formattedPrice}
           </span>
           {priceLabel && <span className="text-2xl">{priceLabel}</span>}
+          {originalYearlyAmount && price && (
+            <span
+              data-slot="original-yearly-price"
+              className="text-lg font-normal text-muted-foreground decoration-1"
+            >
+              <span className="sr-only">
+                {t('originalYearlyPrice', {
+                  price: formatPrice(originalYearlyAmount, price.currency),
+                })}
+              </span>
+              <s aria-hidden="true">
+                {formatPrice(originalYearlyAmount, price.currency)}
+              </s>
+            </span>
+          )}
         </div>
 
-        <CardDescription>
-          <p className="text-sm">{plan.description}</p>
-        </CardDescription>
-        {plan.credits?.enable && (
-          <p className="text-sm text-muted-foreground">
-            {t('includedCredits', { credits: plan.credits.amount })}{' '}
-            {plan.credits.expireDays
-              ? t('creditExpiryDays', { days: plan.credits.expireDays })
-              : t('creditsDoNotExpire')}
-          </p>
+        {plan.description && (
+          <CardDescription>{plan.description}</CardDescription>
         )}
+        {plan.credits?.enable && (
+          <div
+            data-slot="plan-credit-summary"
+            className="space-y-1 text-sm text-muted-foreground"
+          >
+            {monthlyCredits > 0 ? (
+              <>
+                <p className="text-base font-medium text-foreground">
+                  {t('monthlyCredits', { credits: monthlyCredits })}
+                </p>
+                <p>
+                  {t('descriptionGenerations', {
+                    count: Math.floor(
+                      monthlyCredits / aiTextureCreditCosts.description
+                    ),
+                  })}
+                </p>
+              </>
+            ) : (
+              <p>{t('includedCredits', { credits: plan.credits.amount })}</p>
+            )}
+          </div>
+        )}
+      </CardHeader>
 
+      {Boolean(
+        hasTrialPeriod || plan.features?.length || plan.limits?.length
+      ) && (
+        <CardContent className="space-y-4">
+          <hr className="border-dashed" />
+
+          {/* show trial period if it exists */}
+          {hasTrialPeriod && (
+            <div className="my-4">
+              <span
+                className="inline-block px-2.5 py-1.5 text-xs font-medium rounded-md
+            bg-accent text-accent-foreground border border-primary/30 shadow-sm"
+              >
+                {t('daysTrial', { days: price.trialPeriodDays as number })}
+              </span>
+            </div>
+          )}
+
+          {/* show features of this plan */}
+          <ul className="list-outside space-y-4 text-sm">
+            {plan.features?.map((feature, i) => (
+              <li key={i} className="flex items-center gap-2">
+                <CheckCircleIcon className="size-4 text-green-500 dark:text-green-400" />
+                <span>{feature}</span>
+              </li>
+            ))}
+          </ul>
+
+          {/* show limits of this plan */}
+          <ul className="list-outside space-y-4 text-sm">
+            {plan.limits?.map((limit, i) => (
+              <li key={i} className="flex items-center gap-2">
+                <XCircleIcon className="size-4 text-gray-500 dark:text-gray-400" />
+                <span>{limit}</span>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      )}
+      <CardFooter className="mt-auto flex-col items-stretch">
         {/* show action buttons based on plans */}
         {plan.isFree ? (
           mounted && currentUser ? (
@@ -182,12 +273,11 @@ export function PricingCard({
         ) : isCurrentPlan ? (
           <Button
             disabled
-            className="mt-4 w-full bg-blue-100 dark:bg-blue-800
-          text-blue-700 dark:text-blue-100 hover:bg-blue-100 dark:hover:bg-blue-800 border border-blue-200 dark:border-blue-700"
+            className="mt-4 w-full bg-accent text-accent-foreground hover:bg-accent border border-primary/30"
           >
             {t('yourCurrentPlan')}
           </Button>
-        ) : isPaidPlan ? (
+        ) : canCheckout && price ? (
           mounted && currentUser ? (
             <CheckoutButton
               userId={currentUser.id}
@@ -240,51 +330,9 @@ export function PricingCard({
                 .
               </p>
             )}
-            <LocaleLink
-              href={Routes.TermsOfService}
-              className="underline underline-offset-2 hover:text-foreground"
-            >
-              {t('termsOfService')}
-            </LocaleLink>
           </div>
         )}
-      </CardHeader>
-
-      <CardContent className="space-y-4">
-        <hr className="border-dashed" />
-
-        {/* show trial period if it exists */}
-        {hasTrialPeriod && (
-          <div className="my-4">
-            <span
-              className="inline-block px-2.5 py-1.5 text-xs font-medium rounded-md
-            bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200 border border-blue-200 dark:border-blue-800 shadow-sm"
-            >
-              {t('daysTrial', { days: price.trialPeriodDays as number })}
-            </span>
-          </div>
-        )}
-
-        {/* show features of this plan */}
-        <ul className="list-outside space-y-4 text-sm">
-          {plan.features?.map((feature, i) => (
-            <li key={i} className="flex items-center gap-2">
-              <CheckCircleIcon className="size-4 text-green-500 dark:text-green-400" />
-              <span>{feature}</span>
-            </li>
-          ))}
-        </ul>
-
-        {/* show limits of this plan */}
-        <ul className="list-outside space-y-4 text-sm">
-          {plan.limits?.map((limit, i) => (
-            <li key={i} className="flex items-center gap-2">
-              <XCircleIcon className="size-4 text-gray-500 dark:text-gray-400" />
-              <span>{limit}</span>
-            </li>
-          ))}
-        </ul>
-      </CardContent>
+      </CardFooter>
     </Card>
   );
 }

@@ -11,7 +11,7 @@ import { subscribe } from '@/newsletter';
 import { type User, betterAuth } from 'better-auth';
 import { emailHarmony } from 'better-auth-harmony';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { admin, apiKey } from 'better-auth/plugins';
+import { admin, apiKey, lastLoginMethod } from 'better-auth/plugins';
 import { parse as parseCookies } from 'cookie';
 import type { Locale } from 'next-intl';
 import { getAllPricePlans } from './price-plan';
@@ -48,7 +48,7 @@ export const auth = betterAuth({
     // https://discord.com/channels/1300839113142046730/1300839113594769431/1454280549060444393
     enabled: websiteConfig.auth.enableCredentialLogin ?? false,
     // https://www.better-auth.com/docs/concepts/email#2-require-email-verification
-    requireEmailVerification: true,
+    requireEmailVerification: websiteConfig.auth.requireEmailVerification,
     // https://www.better-auth.com/docs/authentication/email-password#forget-password
     async sendResetPassword({ user, url }, request) {
       const locale = getLocaleFromRequest(request);
@@ -65,34 +65,36 @@ export const auth = betterAuth({
       });
     },
   },
-  emailVerification: {
-    // https://www.better-auth.com/docs/concepts/email#auto-signin-after-verification
-    autoSignInAfterVerification: true,
-    // https://www.better-auth.com/docs/authentication/email-password#require-email-verification
-    sendVerificationEmail: async ({ user, url, token }, request) => {
-      const locale = getLocaleFromRequest(request);
-      const localizedUrl = getUrlWithLocaleInCallbackUrl(url, locale);
+  emailVerification: websiteConfig.auth.requireEmailVerification
+    ? {
+        autoSignInAfterVerification: true,
+        sendOnSignIn: true,
+        async sendVerificationEmail({ user, url }, request) {
+          const locale = getLocaleFromRequest(request);
+          const localizedUrl = getUrlWithLocaleInCallbackUrl(url, locale);
 
-      await sendEmail({
-        to: user.email,
-        template: 'verifyEmail',
-        context: {
-          url: localizedUrl,
-          name: user.name,
+          await sendEmail({
+            to: user.email,
+            template: 'verifyEmail',
+            context: {
+              url: localizedUrl,
+              name: user.name,
+            },
+            locale,
+          });
         },
-        locale,
-      });
-    },
-    sendOnSignIn: true,
-  },
+      }
+    : undefined,
   socialProviders: {
     // https://www.better-auth.com/docs/authentication/github
     github: {
+      enabled: websiteConfig.auth.enableGithubLogin ?? false,
       clientId: process.env.GITHUB_CLIENT_ID!,
       clientSecret: process.env.GITHUB_CLIENT_SECRET!,
     },
     // https://www.better-auth.com/docs/authentication/google
     google: {
+      enabled: websiteConfig.auth.enableGoogleLogin ?? false,
       clientId: process.env.GOOGLE_CLIENT_ID!,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
     },
@@ -100,8 +102,8 @@ export const auth = betterAuth({
   account: {
     // https://www.better-auth.com/docs/concepts/users-accounts#account-linking
     accountLinking: {
-      enabled: true,
-      trustedProviders: ['google', 'github'],
+      // 邮箱未经验证时，避免同地址的 Google 登录被合并到别人注册的账号。
+      enabled: websiteConfig.auth.requireEmailVerification,
     },
   },
   user: {
@@ -128,6 +130,7 @@ export const auth = betterAuth({
     },
   },
   plugins: [
+    lastLoginMethod(),
     // https://www.better-auth.com/docs/plugins/admin
     // support user management, ban/unban user, manage user roles, etc.
     admin({

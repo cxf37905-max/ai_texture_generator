@@ -130,7 +130,7 @@ function subscriptionPlan(
   };
 }
 // 客服邮箱只改这一处，法律页面、联系入口和邮件收件人共用。
-const legalSupportEmail = 'support@example.com';
+const legalSupportEmail = 'support@aitexture-generator.com';
 
 // 所有站点共用的生成内容使用规则，避免营销页和条款出现不同口径。
 export const commercialUseTerms =
@@ -158,8 +158,7 @@ export const websiteConfig: WebsiteConfig = {
   metadata: {
     images: {
       ogImage: '/og.png',
-      logoLight: '/logo.png',
-      logoDark: '/logo-dark.png',
+      logoLight: '/texture-studio.svg',
     },
     social: {
       github: 'https://github.com/MkSaaSHQ',
@@ -176,7 +175,7 @@ export const websiteConfig: WebsiteConfig = {
     enableUpdateAvatar: true,
     enableDatafastRevenueTrack: false,
     enableCrispChat: false,
-    enableTurnstileCaptcha: true,
+    enableTurnstileCaptcha: false,
   },
   affiliates: {
     enable: false,
@@ -191,8 +190,9 @@ export const websiteConfig: WebsiteConfig = {
   },
   auth: {
     enableGoogleLogin: true,
-    enableGithubLogin: true,
+    enableGithubLogin: false,
     enableCredentialLogin: true,
+    requireEmailVerification: false,
     enableDeleteUser: false,
   },
   i18n: {

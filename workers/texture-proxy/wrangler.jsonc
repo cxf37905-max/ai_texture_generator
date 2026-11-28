@@ -1,0 +1,7 @@
+{
+  "name": "ai-texture-source",
+  "main": "index.ts",
+  "compatibility_date": "2026-11-07",
+  "workers_dev": true,
+  "observability": { "enabled": true }
+}

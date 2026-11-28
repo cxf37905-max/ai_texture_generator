@@ -111,7 +111,7 @@ export function UpdateAvatarCard({ className }: UpdateAvatarCardProps) {
           },
           onError: (ctx) => {
             console.error('update avatar error:', ctx.error);
-            setError(`${ctx.error.status}: ${ctx.error.message}`);
+            setError(ctx.error.message);
             // Restore the previous avatar on error
             if (session?.user?.image) {
               setAvatarUrl(session.user.image);

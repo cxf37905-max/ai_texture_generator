@@ -62,19 +62,16 @@ export const createCheckoutAction = userActionClient
           cookieStore.get('datafast_session_id')?.value ?? '';
       }
 
-      // Create the checkout session with localized URLs
-      // For Stripe: {CHECKOUT_SESSION_ID} is replaced by Stripe on redirect,
-      //   then the Payment page polls by sessionId until the webhook writes the DB record.
-      // For Creem: Creem does NOT replace URL placeholders and has its own
-      //   payment confirmation page, so redirect straight to billing.
+      // 支付成功后回到首页；保留同步编号，等待回调入账后刷新余额。
+      // Stripe 仍经过原确认页，再跳转首页。
       const usesPaymentSync = websiteConfig.payment.provider !== 'stripe';
       const successUrl = usesPaymentSync
         ? getUrlWithLocale(
-            `${Routes.SettingsBilling}?payment=syncing&syncId=${encodeURIComponent(paymentSyncId)}`,
+            `${Routes.Root}?payment=syncing&syncId=${encodeURIComponent(paymentSyncId)}`,
             locale
           )
         : getUrlWithLocale(
-            `${Routes.Payment}?session_id={CHECKOUT_SESSION_ID}&callback=${Routes.SettingsBilling}`,
+            `${Routes.Payment}?session_id={CHECKOUT_SESSION_ID}&callback=${Routes.Root}`,
             locale
           );
       const cancelUrl = getUrlWithLocale(Routes.SettingsBilling, locale);

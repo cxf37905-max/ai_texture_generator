@@ -21,6 +21,20 @@ export function usePricePlans(): Record<string, PricePlan> {
   const priceConfig = websiteConfig.price;
   const plans: Record<string, PricePlan> = {};
 
+  for (const id of ['starter', 'creator', 'studio'] as const) {
+    plans[id] = {
+      ...priceConfig.plans[id],
+      name: t(`${id}.name`),
+      description: t(`${id}.description`),
+      features: [
+        t('textureFeatures.resolution'),
+        t('textureFeatures.adjustments'),
+        t('textureFeatures.downloads'),
+        t('textureFeatures.promptOptimization'),
+      ],
+    };
+  }
+
   // Add translated content to each plan
   if (priceConfig.plans.free) {
     plans.free = {

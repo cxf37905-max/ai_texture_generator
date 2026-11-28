@@ -11,7 +11,7 @@ import {
 import { getCreditPackageById } from '@/credits/server';
 import { CREDIT_TRANSACTION_TYPE } from '@/credits/types';
 import { getDb } from '@/db';
-import { payment } from '@/db/schema';
+import { payment, paymentRefundRequest } from '@/db/schema';
 import type { Payment as PaymentRecord } from '@/db/types';
 import { findConfiguredPriceById, findPlanByPlanId } from '@/lib/price-plan';
 import { sendPaymentNotification } from '@/notification';
@@ -22,6 +22,7 @@ import type { RefundListItem } from 'dodopayments/resources/payments';
 import type { Subscription as DodoSubscription } from 'dodopayments/resources/subscriptions';
 import { and, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { findAdminRefundRequest } from '../admin/refund-requests';
 import {
   type CheckoutResult,
   type CreateCheckoutParams,
@@ -41,9 +42,9 @@ const eventSchema = z.object({
   type: z.string().min(1),
   timestamp: z.string(),
   data: z.object({
-    payment_id: z.string().optional(),
-    subscription_id: z.string().optional(),
-    refund_id: z.string().optional(),
+    payment_id: z.string().nullish(),
+    subscription_id: z.string().nullish(),
+    refund_id: z.string().nullish(),
   }),
 });
 
@@ -234,6 +235,32 @@ export class DodoProvider implements PaymentProvider {
       })
     );
     const eventDate = dodoDate(event.timestamp, '事件');
+    if (event.type === 'refund.failed' && event.data.refund_id) {
+      const db = await getDb();
+      const [request] = await db
+        .select()
+        .from(paymentRefundRequest)
+        .where(eq(paymentRefundRequest.refundId, event.data.refund_id))
+        .limit(1);
+      if (!request) return;
+      const refund = await this.client.refunds.retrieve(event.data.refund_id);
+      if (
+        refund.status !== 'failed' ||
+        refund.business_id !== event.business_id ||
+        refund.payment_id !== request.paymentId
+      )
+        throw new Error(`Dodo 未确认后台退款失败：${event.data.refund_id}`);
+      await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${request.userId}, 0))`
+        );
+        await tx
+          .update(paymentRefundRequest)
+          .set({ status: 'failed', updatedAt: new Date() })
+          .where(eq(paymentRefundRequest.id, request.id));
+      });
+      return;
+    }
     const events = [
       'payment.succeeded',
       'payment.failed',
@@ -590,14 +617,18 @@ export class DodoProvider implements PaymentProvider {
     latestPaymentId: string | undefined,
     processedAt: Date
   ) {
+    // 列表项不包含自定义信息，再取退款详情以匹配后台保存的积分回收范围。
+    refund = await this.client.refunds.retrieve(refund.refund_id);
     if (
       receipt.status !== 'succeeded' ||
       refund.payment_id !== receipt.payment_id ||
+      refund.business_id !== receipt.business_id ||
       refund.status !== 'succeeded' ||
       refund.currency !== receipt.currency ||
       !Number.isSafeInteger(refund.amount)
     )
       throw new Error(`Dodo 退款付款、金额或币种无效：${refund.refund_id}`);
+    const request = await findAdminRefundRequest(tx, refund, record.userId);
     await settlePaymentRefund({
       provider: 'dodo',
       refundId: refund.refund_id,
@@ -609,7 +640,19 @@ export class DodoProvider implements PaymentProvider {
       latestPaymentId,
       transaction: tx,
       processedAt,
+      ...(request?.mode === 'remaining'
+        ? { reclaimByGrant: request.reclaimByGrant }
+        : {}),
     });
+    if (request)
+      await tx
+        .update(paymentRefundRequest)
+        .set({
+          refundId: refund.refund_id,
+          status: 'succeeded',
+          updatedAt: new Date(),
+        })
+        .where(eq(paymentRefundRequest.id, request.id));
   }
 
   private async syncPayment(

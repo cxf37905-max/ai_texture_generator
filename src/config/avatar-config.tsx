@@ -6,6 +6,7 @@ import {
   CreditCardIcon,
   LayoutDashboardIcon,
   Settings2Icon,
+  UsersRoundIcon,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
@@ -19,8 +20,9 @@ import { useTranslations } from 'next-intl';
  *
  * @returns The avatar config with translated titles
  */
-export function useAvatarLinks(): MenuItem[] {
+export function useAvatarLinks(role?: string | null): MenuItem[] {
   const t = useTranslations('Marketing.avatar');
+  const adminT = useTranslations('Dashboard.admin');
 
   return [
     {
@@ -28,6 +30,15 @@ export function useAvatarLinks(): MenuItem[] {
       href: Routes.Dashboard,
       icon: <LayoutDashboardIcon className="size-4 shrink-0" />,
     },
+    ...(role === 'admin'
+      ? [
+          {
+            title: adminT('users.title'),
+            href: Routes.AdminUsers,
+            icon: <UsersRoundIcon className="size-4 shrink-0" />,
+          },
+        ]
+      : []),
     {
       title: t('billing'),
       href: Routes.SettingsBilling,

@@ -33,12 +33,14 @@ import { SocialLoginButton } from './social-login-button';
 export interface LoginFormProps {
   className?: string;
   callbackUrl?: string;
+  onAuthenticated?: () => void;
   onSwitchToRegister?: () => void;
 }
 
 export const LoginForm = ({
   className,
   callbackUrl: propCallbackUrl,
+  onAuthenticated,
   onSwitchToRegister,
 }: LoginFormProps) => {
   const t = useTranslations('AuthPage.login');
@@ -131,14 +133,12 @@ export const LoginForm = ({
       }
     }
 
-    // 1. if callbackUrl is provided, user will be redirected to the callbackURL after login successfully.
-    // if user email is not verified, a new verification email will be sent to the user with the callbackURL.
-    // 2. if callbackUrl is not provided, we should redirect manually in the onSuccess callback.
+    // 不传跳转地址时，邮箱登录只更新登录状态，首页弹窗可以原地关闭。
     await authClient.signIn.email(
       {
         email: values.email,
         password: values.password,
-        callbackURL: callbackUrl,
+        callbackURL: onAuthenticated ? undefined : callbackUrl,
       },
       {
         onRequest: (ctx) => {
@@ -151,14 +151,12 @@ export const LoginForm = ({
           // console.log("login, response:", ctx.response);
           setIsPending(false);
         },
-        onSuccess: (ctx) => {
-          // console.log("login, success:", ctx.data);
-          // setSuccess("Login successful");
-          // router.push(callbackUrl || "/dashboard");
+        onSuccess: () => {
+          onAuthenticated?.();
         },
         onError: (ctx) => {
           // console.error('login, error:', ctx.error);
-          setError(`${ctx.error.status}: ${ctx.error.message}`);
+          setError(ctx.error.message);
           // Reset captcha on login error
           if (captchaConfigured) {
             resetCaptcha();

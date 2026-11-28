@@ -2,7 +2,6 @@
 
 import { getSortingStateParser } from '@/components/data-table/lib/parsers';
 import type { ExtendedColumnSort } from '@/components/data-table/types/data-table';
-import { CreditPackages } from '@/components/settings/credits/credit-packages';
 import { CreditTransactionsTable } from '@/components/settings/credits/credit-transactions-table';
 import CreditsCard from '@/components/settings/credits/credits-card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -170,11 +169,6 @@ export default function CreditsPageClient({
           {/* Credits Balance Card */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
             <CreditsCard paymentSyncId={paymentSyncId} />
-          </div>
-
-          {/* Credit Packages */}
-          <div className="w-full">
-            <CreditPackages />
           </div>
         </TabsContent>
 

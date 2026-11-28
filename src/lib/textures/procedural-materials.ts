@@ -1,0 +1,133 @@
+import { expandedProceduralSamples } from './expanded-procedural-materials';
+
+const proceduralSamples = [
+  [
+    'running-bond',
+    'Running bond brick',
+    'Brick & Block',
+    '#9a5d46',
+    0.82,
+    'running bond staggered brick 错缝砖',
+  ],
+  [
+    'stack-bond',
+    'Stack bond brick',
+    'Brick & Block',
+    '#ad7056',
+    0.8,
+    'stack bond stacked brick 齐缝砖',
+  ],
+  [
+    'chevron',
+    'Chevron parquet',
+    'Wood',
+    '#b28a5e',
+    0.55,
+    'chevron v joint parquet V字拼 鱼骨拼',
+  ],
+  [
+    'denim',
+    'Denim twill',
+    'Fabric & Woven',
+    '#3f5271',
+    0.86,
+    'denim jeans twill diagonal 牛仔 斜纹',
+  ],
+  [
+    'rib-knit',
+    'Rib knit',
+    'Fabric & Woven',
+    '#a79a80',
+    0.88,
+    'rib knit sweater 针织 罗纹',
+  ],
+  [
+    'jersey',
+    'Jersey knit',
+    'Fabric & Woven',
+    '#7b8f82',
+    0.9,
+    'jersey knit tshirt 平针织布',
+  ],
+  [
+    'jacquard',
+    'Jacquard weave',
+    'Fabric & Woven',
+    '#8e6069',
+    0.76,
+    'jacquard woven upholstery 提花',
+  ],
+  [
+    'ripstop',
+    'Ripstop nylon',
+    'Fabric & Woven',
+    '#65714b',
+    0.54,
+    'ripstop woven grid 防撕裂格',
+  ],
+  [
+    'textile-mesh',
+    'Textile mesh',
+    'Fabric & Woven',
+    '#767a7b',
+    0.75,
+    'mesh jersey sportswear 网眼布',
+  ],
+  [
+    'alcantara',
+    'Microsuede',
+    'Leather',
+    '#5b5652',
+    0.91,
+    'alcantara ultrasuede suede automotive interior 绒面 超纤麂皮',
+  ],
+  [
+    'speaker-mesh',
+    'Speaker mesh',
+    'Metal',
+    '#494b4b',
+    0.51,
+    'speaker grille consumer electronics 扬声器 网孔',
+  ],
+  [
+    'soft-touch',
+    'Soft-touch plastic',
+    'Plastic, Rubber & Composites',
+    '#565d57',
+    0.73,
+    'soft touch plastic electronics 软触塑料',
+  ],
+  [
+    'molded-rubber',
+    'Molded rubber',
+    'Plastic, Rubber & Composites',
+    '#4c4c4d',
+    0.77,
+    'moulded molded rubber grip 模压橡胶',
+  ],
+  [
+    'washi',
+    'Washi paper',
+    'Paper & Packaging',
+    '#dfd2b6',
+    0.91,
+    'washi rice paper japanese 和纸',
+  ],
+  ...expandedProceduralSamples,
+] as const;
+
+export type ProceduralMaterial = (typeof proceduralSamples)[number][0];
+
+export const proceduralMaterials = proceduralSamples.map(
+  ([id, name, family, color, roughness, keywords, metallic]) => ({
+    id,
+    name,
+    family,
+    color,
+    roughness,
+    keywords,
+    asset: null,
+    metallic: metallic ?? id === 'speaker-mesh',
+    procedural: true as const,
+  })
+);

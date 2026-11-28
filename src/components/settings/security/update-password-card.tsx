@@ -104,7 +104,7 @@ export function UpdatePasswordCard({ className }: UpdatePasswordCardProps) {
           // update password fail, display the error message
           // { "message": "Invalid password", "code": "INVALID_PASSWORD", "status": 400, "statusText": "BAD_REQUEST" }
           console.error('update password error:', ctx.error);
-          setError(`${ctx.error.status}: ${ctx.error.message}`);
+          setError(ctx.error.message);
           toast.error(t('fail'));
         },
       }

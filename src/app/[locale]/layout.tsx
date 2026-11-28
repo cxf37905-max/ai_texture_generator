@@ -1,13 +1,8 @@
 import { Analytics } from '@/analytics/analytics';
-import {
-  fontBricolageGrotesque,
-  fontNotoSans,
-  fontNotoSansMono,
-  fontNotoSerif,
-} from '@/assets/fonts';
+import { fontInter, fontNotoSansMono, fontNotoSerif } from '@/assets/fonts';
+import { GeistPixelSquare } from 'geist/font/pixel';
 import AffonsoScript from '@/components/affiliate/affonso';
 import PromotekitScript from '@/components/affiliate/promotekit';
-import { NavigationProgress } from '@/components/layout/navigation-progress';
 import { RouteTransitions } from '@/components/layout/route-transitions';
 import { TailwindIndicator } from '@/components/layout/tailwind-indicator';
 import { routing } from '@/i18n/routing';
@@ -56,7 +51,12 @@ export default async function LocaleLayout({
   setRequestLocale(locale);
 
   return (
-    <html suppressHydrationWarning lang={locale}>
+    <html
+      suppressHydrationWarning
+      lang={locale}
+      data-scroll-behavior="smooth"
+      className={cn(fontInter.variable, GeistPixelSquare.variable)}
+    >
       <head>
         <AffonsoScript />
         <PromotekitScript />
@@ -75,17 +75,14 @@ export default async function LocaleLayout({
       </head>
       <body
         className={cn(
-          'size-full antialiased',
-          fontNotoSans.className,
+          'size-full font-sans antialiased',
           fontNotoSerif.variable,
-          fontNotoSansMono.variable,
-          fontBricolageGrotesque.variable
+          fontNotoSansMono.variable
         )}
       >
         <NuqsAdapter>
           <NextIntlClientProvider>
             <Providers>
-              <NavigationProgress />
               <Suspense fallback={null}>
                 <RouteTransitions />
               </Suspense>

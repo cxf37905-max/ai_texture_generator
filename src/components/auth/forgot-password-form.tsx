@@ -75,7 +75,7 @@ export const ForgotPasswordForm = ({ className }: { className?: string }) => {
         },
         onError: (ctx) => {
           console.error('requestPasswordReset, error:', ctx.error);
-          setError(`${ctx.error.status}: ${ctx.error.message}`);
+          setError(ctx.error.message);
         },
       }
     );

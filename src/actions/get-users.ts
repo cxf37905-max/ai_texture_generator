@@ -4,13 +4,17 @@ import { getDb } from '@/db';
 import { user } from '@/db/schema';
 import { adminActionClient } from '@/lib/safe-action';
 import {
+  userAvailableCredits,
+  userSubscriptionStatus,
+} from '@/payment/admin/user-billing-fields';
+import {
   and,
   asc,
   count as countFn,
   desc,
   eq,
+  getTableColumns,
   ilike,
-  isNull,
   or,
 } from 'drizzle-orm';
 import { z } from 'zod';
@@ -48,9 +52,8 @@ const sortFieldMap = {
   createdAt: user.createdAt,
   role: user.role,
   banned: user.banned,
-  customerId: user.customerId,
-  banReason: user.banReason,
-  banExpires: user.banExpires,
+  subscriptionStatus: userSubscriptionStatus,
+  availableCredits: userAvailableCredits,
 } as const;
 
 // Create a safe action for getting users
@@ -84,13 +87,8 @@ export const getUsersAction = adminActionClient
             }
             break;
           case 'status':
-            if (filter.value === 'active') {
-              // active: banned is false or null (normal users)
-              conditions.push(or(eq(user.banned, false), isNull(user.banned)));
-            } else if (filter.value === 'inactive') {
-              // inactive: banned is true (banned users)
-              conditions.push(eq(user.banned, true));
-            }
+            if (filter.value)
+              conditions.push(eq(userSubscriptionStatus, filter.value));
             break;
         }
       }
@@ -100,14 +98,19 @@ export const getUsersAction = adminActionClient
       // Get the sort configuration
       const sortConfig = sorting[0];
       const sortField = sortConfig?.id
-        ? sortFieldMap[sortConfig.id as keyof typeof sortFieldMap]
+        ? (sortFieldMap[sortConfig.id as keyof typeof sortFieldMap] ??
+          user.createdAt)
         : user.createdAt;
       const sortDirection = sortConfig?.desc ? desc : asc;
 
       const db = await getDb();
       const [items, [{ count }]] = await Promise.all([
         db
-          .select()
+          .select({
+            ...getTableColumns(user),
+            subscriptionStatus: userSubscriptionStatus,
+            availableCredits: userAvailableCredits,
+          })
           .from(user)
           .where(where)
           .orderBy(sortDirection(sortField))

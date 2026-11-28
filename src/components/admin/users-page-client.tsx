@@ -4,7 +4,7 @@ import { UsersTable } from '@/components/admin/users-table';
 import { getSortingStateParser } from '@/components/data-table/lib/parsers';
 import type { ExtendedColumnSort } from '@/components/data-table/types/data-table';
 import { useUsers } from '@/hooks/use-users';
-import type { User } from '@/db/types';
+import type { AdminUser as User } from '@/payment/admin/user-types';
 import type { ColumnFiltersState, SortingState } from '@tanstack/react-table';
 import { useTranslations } from 'next-intl';
 import {
@@ -19,16 +19,7 @@ export function UsersPageClient() {
   const t = useTranslations('Dashboard.admin.users');
 
   const sortableColumnIds = useMemo<Array<Extract<keyof User, string>>>(
-    () => [
-      'name',
-      'email',
-      'role',
-      'createdAt',
-      'customerId',
-      'banned',
-      'banReason',
-      'banExpires',
-    ],
+    () => ['name', 'email', 'role', 'createdAt', 'availableCredits'],
     []
   );
 

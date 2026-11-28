@@ -5,7 +5,6 @@ import { Logo } from '@/components/layout/logo';
 import {
   Card,
   CardContent,
-  CardDescription,
   CardFooter,
   CardHeader,
 } from '@/components/ui/card';
@@ -30,15 +29,19 @@ export const AuthCard = ({
   className,
 }: AuthCardProps) => {
   return (
-    <Card className={cn('shadow-xs border border-border', className)}>
-      <CardHeader className="flex flex-col items-center">
+    <Card
+      className={cn('gap-5 border border-border pt-6 shadow-xs', className)}
+    >
+      <CardHeader className="flex flex-col items-center gap-3 text-center">
         <LocaleLink href="/" prefetch={false}>
-          <Logo className="mb-2" />
+          <Logo className="size-10" />
         </LocaleLink>
-        <CardDescription>{headerLabel}</CardDescription>
+        <h2 className="text-2xl font-semibold tracking-tight">{headerLabel}</h2>
       </CardHeader>
-      <CardContent>{children}</CardContent>
-      <CardFooter>
+      <CardContent className="px-6 sm:px-7 [&_input]:h-10 [&_input]:bg-background [&_button[type=submit]]:h-10">
+        {children}
+      </CardContent>
+      <CardFooter className="justify-center bg-muted/60 px-6">
         <BottomLink
           label={bottomButtonLabel}
           href={bottomButtonHref}

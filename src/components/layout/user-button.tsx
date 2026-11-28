@@ -1,6 +1,6 @@
 'use client';
 
-import { UserAvatar } from '@/components/layout/user-avatar';
+import { NavbarUserAvatar } from '@/components/layout/navbar-user-avatar';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,12 +24,12 @@ import { toast } from 'sonner';
 import { CreditsBalanceMenu } from './credits-balance-menu';
 
 interface UserButtonProps {
-  user: User;
+  user: User & { role?: string | null };
 }
 
 export function UserButton({ user }: UserButtonProps) {
   const t = useTranslations();
-  const avatarLinks = useAvatarLinks();
+  const avatarLinks = useAvatarLinks(user.role);
   const localeRouter = useLocaleRouter();
   const localePathname = useLocalePathname();
   const [open, setOpen] = useState(false);
@@ -94,9 +94,8 @@ export function UserButton({ user }: UserButtonProps) {
         className="relative rounded-full outline-none disabled:cursor-wait"
         disabled={isNavigating}
       >
-        <UserAvatar
-          name={user.name}
-          image={user.image}
+        <NavbarUserAvatar
+          user={user}
           className={`size-8 border transition-opacity ${
             isNavigating ? 'opacity-60' : ''
           }`}

@@ -99,7 +99,7 @@ export default async function proxy(req: NextRequest) {
     );
     if (isNotAllowedRoute) {
       console.log(
-        '<< proxy end, not allowed route, already logged in, redirecting to dashboard'
+        '<< proxy end, not allowed route, already logged in, redirecting to home'
       );
       return NextResponse.redirect(new URL(DEFAULT_LOGIN_REDIRECT, nextUrl));
     }

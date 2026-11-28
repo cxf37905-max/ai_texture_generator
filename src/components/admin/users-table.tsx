@@ -14,9 +14,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import type { User } from '@/db/types';
+import type { AdminUser as User } from '@/payment/admin/user-types';
+import { UserOrderCell } from './user-order-cells';
 import { formatDate } from '@/lib/formatter';
-import { getStripeDashboardCustomerUrl } from '@/lib/urls';
 import { cn } from '@/lib/utils';
 import {
   type ColumnDef,
@@ -30,13 +30,7 @@ import {
   getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table';
-import {
-  MailCheckIcon,
-  MailQuestionIcon,
-  UserRoundCheckIcon,
-  UserRoundXIcon,
-  XIcon,
-} from 'lucide-react';
+import { MailCheckIcon, MailQuestionIcon, XIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -126,6 +120,9 @@ export function UsersTable({
   onFiltersChange,
 }: UsersTableProps) {
   const t = useTranslations('Dashboard.admin.users');
+  const [selectedPayments, setSelectedPayments] = useState<
+    Record<string, string>
+  >({});
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
 
   const roleFilterOptions = useMemo(
@@ -137,10 +134,27 @@ export function UsersTable({
   );
 
   const statusFilterOptions = useMemo(
-    () => [
-      { label: t('active'), value: 'active' },
-      { label: t('inactive'), value: 'inactive' },
-    ],
+    () =>
+      (
+        [
+          'none',
+          'active',
+          'canceling',
+          'trialing',
+          'canceled',
+          'expired',
+          'past_due',
+          'on_hold',
+          'paused',
+          'failed',
+          'incomplete',
+          'incomplete_expired',
+          'unpaid',
+        ] as const
+      ).map((status) => ({
+        label: t(`subscriptionStatus.${status}`),
+        value: status,
+      })),
     [t]
   );
 
@@ -252,123 +266,111 @@ export function UsersTable({
         size: 160,
       },
       {
-        id: 'customerId',
-        accessorKey: 'customerId',
-        header: ({ column }) => (
-          <DataTableColumnHeader
-            column={column}
-            label={t('columns.customerId')}
-          />
-        ),
-        cell: ({ row }) => {
-          const user = row.original;
-          return (
-            <div className="flex items-center gap-2">
-              {user.customerId ? (
-                <a
-                  href={getStripeDashboardCustomerUrl(user.customerId)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:underline hover:underline-offset-4"
-                >
-                  {user.customerId}
-                </a>
-              ) : (
-                '-'
-              )}
-            </div>
-          );
-        },
-        meta: {
-          label: t('columns.customerId'),
-        },
-        minSize: 120,
-        size: 140,
-      },
-      {
         id: 'status',
-        accessorKey: 'status',
-        header: ({ column }) => (
-          <DataTableColumnHeader column={column} label={t('columns.status')} />
-        ),
-        cell: ({ row }) => {
-          const user = row.original;
-          return (
-            <div className="flex items-center gap-2">
-              <Badge
-                variant="outline"
-                className={cn(
-                  'px-1.5 border-transparent',
-                  user.banned
-                    ? 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400'
-                    : 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400'
-                )}
-              >
-                {user.banned ? <UserRoundXIcon /> : <UserRoundCheckIcon />}
-                {user.banned ? t('inactive') : t('active')}
-              </Badge>
-            </div>
-          );
-        },
-        meta: {
-          label: t('columns.status'),
-        },
-        minSize: 100,
-        size: 120,
-      },
-      {
-        id: 'banReason',
-        accessorKey: 'banReason',
+        accessorKey: 'subscriptionStatus',
+        enableSorting: false,
         header: ({ column }) => (
           <DataTableColumnHeader
             column={column}
-            label={t('columns.banReason')}
+            label={t('columns.subscriptionStatus')}
           />
         ),
         cell: ({ row }) => {
-          const user = row.original;
+          const status = row.original.subscriptionStatus;
           return (
-            <div className="flex items-center gap-2">
-              {user.banReason || '-'}
-            </div>
+            <Badge
+              variant="outline"
+              className={cn(
+                'px-1.5 border-transparent',
+                status === 'active' || status === 'trialing'
+                  ? 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400'
+                  : 'bg-secondary text-secondary-foreground'
+              )}
+            >
+              {statusFilterOptions.find((option) => option.value === status)
+                ?.label ?? status}
+            </Badge>
           );
         },
-        meta: {
-          label: t('columns.banReason'),
-        },
-        minSize: 120,
-        size: 140,
+        meta: { label: t('columns.subscriptionStatus') },
       },
       {
-        id: 'banExpires',
-        accessorKey: 'banExpires',
+        id: 'payment',
+        enableSorting: false,
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} label={t('columns.payment')} />
+        ),
+        cell: ({ row }) => (
+          <UserOrderCell
+            column="payment"
+            userId={row.original.id}
+            availableCredits={row.original.availableCredits}
+            paymentId={selectedPayments[row.original.id]}
+            onSelectPayment={(paymentId) =>
+              setSelectedPayments((current) => ({
+                ...current,
+                [row.original.id]: paymentId,
+              }))
+            }
+          />
+        ),
+        meta: { label: t('columns.payment') },
+      },
+      {
+        id: 'availableCredits',
+        accessorKey: 'availableCredits',
         header: ({ column }) => (
           <DataTableColumnHeader
             column={column}
-            label={t('columns.banExpires')}
+            label={t('columns.availableCredits')}
           />
         ),
-        cell: ({ row }) => {
-          const user = row.original;
-          return (
-            <div className="flex items-center gap-2">
-              {user.banExpires ? formatDate(user.banExpires) : '-'}
-            </div>
-          );
-        },
-        meta: {
-          label: t('columns.banExpires'),
-        },
-        minSize: 140,
-        size: 160,
+        cell: ({ row }) => (
+          <UserOrderCell
+            column="credits"
+            userId={row.original.id}
+            availableCredits={row.original.availableCredits}
+            paymentId={selectedPayments[row.original.id]}
+            onSelectPayment={(paymentId) =>
+              setSelectedPayments((current) => ({
+                ...current,
+                [row.original.id]: paymentId,
+              }))
+            }
+          />
+        ),
+        meta: { label: t('columns.availableCredits') },
+      },
+      {
+        id: 'refund',
+        enableSorting: false,
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} label={t('columns.refund')} />
+        ),
+        cell: ({ row }) => (
+          <UserOrderCell
+            column="refund"
+            userId={row.original.id}
+            availableCredits={row.original.availableCredits}
+            paymentId={selectedPayments[row.original.id]}
+            onSelectPayment={(paymentId) =>
+              setSelectedPayments((current) => ({
+                ...current,
+                [row.original.id]: paymentId,
+              }))
+            }
+          />
+        ),
+        meta: { label: t('columns.refund') },
       },
     ],
-    [t]
+    [t, selectedPayments, statusFilterOptions]
   );
 
   const table = useReactTable({
     data,
     columns,
+    getRowId: (row) => row.id,
     pageCount: Math.ceil(total / pageSize),
     state: {
       sorting,
@@ -443,7 +445,7 @@ export function UsersTable({
             />
             <DataTableFacetedFilter
               column={table.getColumn('status')}
-              title={t('columns.status')}
+              title={t('columns.subscriptionStatus')}
               options={statusFilterOptions}
             />
           </div>
