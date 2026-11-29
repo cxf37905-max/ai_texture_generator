@@ -38,21 +38,28 @@ export const findPlanByPriceId = (priceId: string): PricePlan | undefined => {
   }
   const key = findPaymentPriceKey(priceId)?.key;
   if (key === 'lifetime') return plans.find((plan) => plan.isLifetime);
-  if (key === 'proMonthly' || key === 'proYearly') {
-    return plans.find((plan) => plan.id === 'pro');
-  }
-  return undefined;
+  const subscription = /^(.*)(Monthly|Yearly)$/.exec(key ?? '');
+  return subscription
+    ? plans.find((plan) => plan.id === subscription[1])
+    : undefined;
 };
 
 export const findConfiguredPriceById = (priceId: string): Price | undefined => {
   if (!priceId) return undefined;
-  const key = findPaymentPriceKey(priceId)?.key;
-  if (key === 'proMonthly') return websiteConfig.price.plans.pro.prices[0];
-  if (key === 'proYearly') return websiteConfig.price.plans.pro.prices[1];
-  if (key === 'lifetime') return websiteConfig.price.plans.lifetime.prices[0];
-  return getAllPricePlans()
+  const currentPrice = getAllPricePlans()
     .flatMap((plan) => plan.prices)
     .find((price) => price.priceId === priceId);
+  if (currentPrice) return currentPrice;
+  const key = findPaymentPriceKey(priceId)?.key;
+  const plan = findPlanByPriceId(priceId);
+  if (!key || !plan) return undefined;
+  const interval = key.endsWith('Yearly') ? 'year' : 'month';
+  const price =
+    key === 'lifetime'
+      ? plan.prices[0]
+      : plan.prices.find((price) => price.interval === interval);
+  // 保留原支付商的产品编号，仅从站内套餐读取业务规则。
+  return price ? { ...price, priceId } : undefined;
 };
 
 /**

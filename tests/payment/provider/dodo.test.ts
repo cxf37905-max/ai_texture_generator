@@ -255,6 +255,11 @@ const fixtures = vi.hoisted(() => {
   };
   const config = {
     payment: { provider: 'dodo' },
+    price: {
+      get plans() {
+        return Object.fromEntries(plans.map((plan) => [plan.id, plan]));
+      },
+    },
     credits: {
       enableCredits: true,
       registerGiftCredits: { enable: true, amount: 50 },
@@ -292,6 +297,8 @@ const fixtures = vi.hoisted(() => {
     createSession,
     cancelSubscription,
     notify,
+    actualPlanLookup: false,
+    priceBindings: new Map<string, { provider: string; key: string }>(),
     setFailPaymentUpdate: (value: boolean) => {
       failPaymentUpdate = value;
     },
@@ -304,6 +311,10 @@ vi.mock('@/lib/safe-action', () => ({
   userActionClient: {
     inputSchema: () => ({ action: (callback: unknown) => callback }),
   },
+}));
+vi.mock('next-intl/server', () => ({ getLocale: async () => 'en' }));
+vi.mock('@/lib/urls', () => ({
+  getUrlWithLocale: (route: string) => `https://example.com${route}`,
 }));
 vi.mock('drizzle-orm', () => ({
   eq: (field: string, value: any) => (row: any) => row[field] === value,
@@ -341,6 +352,8 @@ vi.mock('drizzle-orm', () => ({
 vi.mock('@/config/website', () => ({
   websiteConfig: fixtures.config,
   findPaymentPriceKey: (id: string) => {
+    const binding = fixtures.priceBindings.get(id);
+    if (binding) return binding;
     const key = (
       {
         PROD_month: 'proMonthly',
@@ -353,17 +366,24 @@ vi.mock('@/config/website', () => ({
     return key ? { provider: 'dodo', key } : null;
   },
 }));
-vi.mock('@/lib/price-plan', () => ({
-  findPlanByPlanId: (id: string) =>
-    fixtures.plans.find((plan) => plan.id === id),
-  findPlanByPriceId: (id: string) =>
-    fixtures.plans.find((plan) =>
-      plan.prices.some((price: any) => price.priceId === id)
-    ),
-  findConfiguredPriceById: (id: string) =>
-    fixtures.prices.find((price) => price.priceId === id),
-  getAllPricePlans: () => fixtures.plans,
-}));
+vi.mock('@/lib/price-plan', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/price-plan')>();
+  return {
+    findPlanByPlanId: (id: string) =>
+      fixtures.plans.find((plan) => plan.id === id),
+    findPlanByPriceId: (id: string) =>
+      fixtures.actualPlanLookup
+        ? original.findPlanByPriceId(id)
+        : fixtures.plans.find((plan) =>
+            plan.prices.some((price: any) => price.priceId === id)
+          ),
+    findConfiguredPriceById: (id: string) =>
+      fixtures.actualPlanLookup
+        ? original.findConfiguredPriceById(id)
+        : fixtures.prices.find((price) => price.priceId === id),
+    getAllPricePlans: () => fixtures.plans,
+  };
+});
 vi.mock('@/notification', () => ({ sendPaymentNotification: fixtures.notify }));
 
 vi.mock('dodopayments', async (importOriginal) => {
@@ -413,6 +433,7 @@ import {
 import { getYearlyCreditPeriods } from '@/credits/yearly-credit-periods';
 import { getCurrentPlanAction } from '@/actions/get-current-plan';
 import { checkPremiumAccess } from '@/lib/premium-access';
+import { createPortalAction } from '@/actions/create-customer-portal-session';
 
 type Row = Record<string, any>;
 
@@ -628,11 +649,14 @@ beforeEach(() => {
   for (const name of Object.keys(fixtures.state)) fixtures.state[name] = [];
   fixtures.config.credits.enableCredits = true;
   fixtures.config.payment.provider = 'dodo';
+  fixtures.actualPlanLookup = false;
+  fixtures.priceBindings.clear();
   fixtures.pack.amount = 100;
   delete fixtures.pack.disabled;
   fixtures.setFailPaymentUpdate(false);
   fixtures.prices.splice(3);
   fixtures.plans.splice(2);
+  fixtures.plans[0].prices = fixtures.prices.slice(0, 2);
   for (const plan of fixtures.plans) {
     plan.credits.enable = true;
     plan.credits.amount = 1000;
@@ -833,6 +857,157 @@ describe('多笔订阅逐笔发放与防重', () => {
       });
     }
   }
+
+  const paymentProviders = ['dodo', 'stripe', 'creem', 'paypal', 'waffo'];
+  function selectMappedProvider(provider: string) {
+    fixtures.actualPlanLookup = true;
+    fixtures.config.payment.provider = provider;
+    for (const [id, credits] of [
+      ['starter', 200],
+      ['creator', 500],
+      ['studio', 1200],
+    ] as const) {
+      let plan = fixtures.plans.find((plan) => plan.id === id);
+      if (!plan) {
+        plan = {
+          id,
+          isFree: false,
+          isLifetime: false,
+          credits: { enable: true, amount: credits, expireDays: 30 },
+          prices: [],
+        };
+        fixtures.plans.push(plan);
+      }
+      plan.prices = ['month', 'year'].map((interval) => ({
+        priceId: `${provider}_${id}_${interval}`,
+        type: 'subscription',
+        interval,
+        amount: 990,
+        currency: 'USD',
+      }));
+      for (const original of paymentProviders)
+        for (const interval of ['month', 'year'])
+          fixtures.priceBindings.set(`${original}_${id}_${interval}`, {
+            provider: original,
+            key: `${id}${interval === 'year' ? 'Yearly' : 'Monthly'}`,
+          });
+    }
+  }
+
+  const providerSwitches = paymentProviders.flatMap((original) =>
+    paymentProviders.map((selected) => ({ original, selected }))
+  );
+  it.each(
+    providerSwitches
+  )('$original → $selected：真实套餐解析与积分逻辑共同处理新旧月付、年付和重复回调', async ({
+    original,
+    selected,
+  }) => {
+    selectMappedProvider(original);
+    await addPaidSubscription('old_year', `${original}_starter_year`);
+    await addPaidSubscription('old_month', `${original}_creator_month`);
+    selectMappedProvider(selected);
+    await addPaidSubscription(
+      'new_year',
+      `${selected}_creator_year`,
+      '2026-04-15T12:00:00Z'
+    );
+    await addPaidSubscription(
+      'new_month',
+      `${selected}_studio_month`,
+      '2026-04-15T12:00:00Z'
+    );
+    expect(balance()).toBe(200 + 500 + 500 + 1200);
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    await distributeCreditsToAllUsers();
+    await distributeCreditsToAllUsers();
+    expect(
+      grants().filter((grant) => grant.paymentId === 'old_year')
+    ).toHaveLength(2);
+    expect(
+      grants().filter((grant) => grant.paymentId === 'new_year')
+    ).toHaveLength(1);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await addSubscriptionCredits(
+        'user-1',
+        `${original}_creator_month`,
+        new Date(),
+        'old_month_renewal'
+      );
+      await addSubscriptionCredits(
+        'user-1',
+        `${selected}_studio_month`,
+        new Date(),
+        'new_month_renewal'
+      );
+      await addSubscriptionCredits(
+        'user-1',
+        `${original}_starter_year`,
+        new Date('2026-04-01T12:00:00Z'),
+        'old_year'
+      );
+    }
+    expect(grants()).toHaveLength(7);
+    vi.setSystemTime(new Date('2026-05-15T12:00:00Z'));
+    await distributeCreditsToAllUsers();
+    await distributeCreditsToAllUsers();
+    expect(grants()).toHaveLength(8);
+    expect(
+      grants().filter((grant) => grant.paymentId === 'new_year')
+    ).toHaveLength(2);
+    expect(
+      grants().find((grant) => grant.paymentId === 'old_month_renewal')?.amount
+    ).toBe(500);
+    expect(
+      grants().find((grant) => grant.paymentId === 'new_month_renewal')?.amount
+    ).toBe(1200);
+    expect(new Set(grants().map((grant) => grant.idempotencyKey)).size).toBe(8);
+  });
+
+  it('年付产品配置丢失时明确统计失败，其他付款继续发放', async () => {
+    const missing = await addPaidSubscription('pay_unknown', 'PROD_year');
+    Object.assign(missing, { priceId: 'removed-product', interval: 'year' });
+    await addPaidSubscription('pay_valid', 'PROD_year');
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(distributeCreditsToAllUsers()).resolves.toMatchObject({
+        processedCount: 1,
+        errorCount: 1,
+      });
+      expect(errors).toHaveBeenCalledWith(
+        '年付套餐识别失败：用户 user-1，付款 pay_unknown，价格 removed-product'
+      );
+      expect(
+        grants().filter((grant) => grant.paymentId === 'pay_unknown')
+      ).toHaveLength(1);
+      expect(
+        grants().filter((grant) => grant.paymentId === 'pay_valid')
+      ).toHaveLength(2);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('成功付款找不到订阅套餐时直接报错，不把漏发当成功；总开关关闭时保持不发', async () => {
+    await expect(
+      addSubscriptionCredits(
+        'user-1',
+        'removed-product',
+        new Date(),
+        'missing-order'
+      )
+    ).rejects.toThrow('找不到套餐');
+    expect(grants()).toHaveLength(0);
+    fixtures.config.credits.enableCredits = false;
+    await addSubscriptionCredits(
+      'user-1',
+      'removed-product',
+      new Date(),
+      'missing-order'
+    );
+    expect(grants()).toHaveLength(0);
+  });
 
   const priceIds = ['starter', 'creator', 'studio'].flatMap((plan) =>
     ['month', 'year'].map((interval) => `${plan}_${interval}`)
@@ -1207,6 +1382,134 @@ describe('多笔订阅逐笔发放与防重', () => {
       expect(grants()).toHaveLength(202);
       expect(balance()).toBe(202000);
     }
+  });
+});
+
+describe('切换收款商后旧 Dodo 订阅的真实回调处理', () => {
+  const openPortal = createPortalAction as unknown as (input: {
+    parsedInput: { userId: string };
+    ctx: { user: { id: string } };
+  }) => Promise<{ success: boolean; data?: { url: string }; error?: string }>;
+
+  it('新收款商为 Stripe 时，管理旧 Dodo 订阅仍使用原商客户编号和门户', async () => {
+    fixtures.config.payment.provider = 'stripe';
+    fixtures.state.user.push({ id: 'user-1', customerId: 'cus_new_stripe' });
+    Object.assign(seed(), {
+      paid: true,
+      priceId: 'PROD_year',
+      customerId: 'cus_old_dodo',
+    });
+    const result = await openPortal({
+      parsedInput: { userId: 'untrusted-other-user' },
+      ctx: { user: { id: 'user-1' } },
+    });
+    expect(result.success).toBe(true);
+    expect(result.data?.url).toContain('dodopayments.com');
+    expect(fixtures.portal).toHaveBeenCalledWith(
+      'cus_old_dodo',
+      expect.any(Object)
+    );
+  });
+
+  it('无法识别旧订阅来源时明确报错，不把旧客户编号送到当前新收款商', async () => {
+    fixtures.config.payment.provider = 'stripe';
+    fixtures.state.user.push({ id: 'user-1', customerId: 'cus_new_stripe' });
+    Object.assign(seed(), {
+      paid: true,
+      priceId: 'removed-product',
+      customerId: 'cus_old_dodo',
+    });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await openPortal({
+        parsedInput: { userId: 'user-1' },
+        ctx: { user: { id: 'user-1' } },
+      });
+      expect(result).toMatchObject({
+        success: false,
+        error: '无法识别原订阅支付商：removed-product',
+      });
+      expect(fixtures.portal).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it.each([
+    'stripe',
+    'creem',
+    'paypal',
+    'waffo',
+    'dodo',
+  ])('新收款为 %s 时，旧 Dodo 取消、撤销取消、续费和退款仍正确处理', async (selected) => {
+    seed().priceId = 'PROD_year';
+    const receipt = paymentReceipt();
+    receipt.total_amount = 9900;
+    const subscription = subscriptionRecord();
+    Object.assign(subscription, {
+      product_id: 'PROD_year',
+      payment_frequency_interval: 'Year',
+      next_billing_date: '2027-04-01T12:00:00Z',
+    });
+    remote(receipt, subscription);
+    const provider = new DodoProvider();
+    await deliver(provider);
+    fixtures.actualPlanLookup = true;
+    fixtures.config.payment.provider = selected;
+    fixtures.plans[0].prices = fixtures.plans[0].prices.map((price: Row) => ({
+      ...price,
+      priceId: `${selected}_pro_${price.interval}`,
+    }));
+    subscription.cancel_at_next_billing_date = true;
+    await deliver(provider, event('subscription.updated'));
+    expect(current()).toMatchObject({
+      status: 'active',
+      paid: true,
+      cancelAtPeriodEnd: true,
+      priceId: 'PROD_year',
+    });
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    await batchAddYearlyUsersMonthlyCredits([
+      { userId: 'user-1', priceId: 'PROD_year', paymentId: 'pay_1' },
+    ]);
+    expect(grants()).toHaveLength(2);
+    subscription.cancel_at_next_billing_date = false;
+    await deliver(provider, event('subscription.updated'));
+    expect(current().cancelAtPeriodEnd).toBe(false);
+    expect(grants()).toHaveLength(2);
+    const renewal = {
+      ...receipt,
+      payment_id: 'pay_next_year',
+      created_at: '2027-04-01T12:00:00Z',
+      refunds: [],
+    };
+    subscription.previous_billing_date = renewal.created_at;
+    subscription.next_billing_date = '2028-04-01T12:00:00Z';
+    remote(renewal, subscription);
+    vi.setSystemTime(new Date(renewal.created_at));
+    const renewed = event('payment.succeeded', {
+      payment_id: renewal.payment_id,
+    });
+    await deliver(provider, renewed);
+    await deliver(provider, renewed);
+    expect(
+      grants().filter((grant) => grant.paymentId === renewal.payment_id)
+    ).toHaveLength(1);
+    expect(current()).toMatchObject({
+      paid: true,
+      invoiceId: renewal.payment_id,
+      priceId: 'PROD_year',
+    });
+    const refunded = refund(renewal);
+    await deliver(provider, refunded);
+    await deliver(provider, refunded);
+    expect(current()).toMatchObject({ paid: false, status: 'canceled' });
+    expect(refunds()).toHaveLength(1);
+    expect(
+      grants()
+        .filter((grant) => grant.paymentId === renewal.payment_id)
+        .every((grant) => grant.remainingAmount === 0)
+    ).toBe(true);
   });
 });
 

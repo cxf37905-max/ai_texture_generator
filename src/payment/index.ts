@@ -1,4 +1,5 @@
-import { websiteConfig } from '@/config/website';
+import { findPaymentPriceKey, websiteConfig } from '@/config/website';
+import { findPlanByPlanId } from '@/lib/price-plan';
 import { CreemProvider } from './provider/creem';
 import { DodoProvider } from './provider/dodo';
 import { PaypalProvider } from './provider/paypal';
@@ -54,6 +55,19 @@ export const getPaymentProvider = (): PaymentProvider => {
 export const createCheckout = async (
   params: CreateCheckoutParams
 ): Promise<CheckoutResult> => {
+  const plan = findPlanByPlanId(params.planId);
+  const price = plan?.prices.find((price) => price.priceId === params.priceId);
+  if (!plan || plan.disabled || !price?.priceId || price.disabled)
+    throw new Error(
+      `收款套餐未配置或不可购买：支付商 ${websiteConfig.payment.provider}，套餐 ${params.planId}，价格 ${params.priceId || '缺失'}`
+    );
+  if (
+    findPaymentPriceKey(params.priceId)?.provider !==
+    websiteConfig.payment.provider
+  )
+    throw new Error(
+      `收款价格与当前支付商不匹配：${websiteConfig.payment.provider}/${params.priceId}`
+    );
   const provider = getPaymentProvider();
   return provider.createCheckout(params);
 };

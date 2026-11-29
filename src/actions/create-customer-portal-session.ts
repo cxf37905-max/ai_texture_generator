@@ -52,6 +52,8 @@ export const createPortalAction = userActionClient
       const subscriptionProvider = subscription
         ? findPaymentPriceKey(subscription.priceId)?.provider
         : undefined;
+      if (subscription && !subscriptionProvider)
+        throw new Error(`无法识别原订阅支付商：${subscription.priceId}`);
       const customerId =
         subscription?.customerId || customerResult[0]?.customerId;
 

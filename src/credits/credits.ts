@@ -920,10 +920,13 @@ export async function addSubscriptionCredits(
   transaction?: CreditDatabaseTransaction
 ) {
   // NOTICE: the price plan maybe disabled, but we still need to add credits for existing users
+  if (!websiteConfig.credits.enableCredits) return;
   const pricePlan = findPlanByPriceId(priceId);
+  if (!pricePlan)
+    throw new Error(
+      `订阅积分找不到套餐：用户 ${userId}，付款 ${paymentId ?? '缺失'}，价格 ${priceId}`
+    );
   if (
-    !websiteConfig.credits.enableCredits ||
-    !pricePlan ||
     // pricePlan.disabled ||
     !pricePlan.credits ||
     !pricePlan.credits.enable ||
@@ -935,7 +938,12 @@ export async function addSubscriptionCredits(
     return;
   }
 
-  if (findConfiguredPriceById(priceId)?.interval === PlanIntervals.YEAR) {
+  const price = findConfiguredPriceById(priceId);
+  if (!price)
+    throw new Error(
+      `订阅积分找不到价格周期：用户 ${userId}，付款 ${paymentId ?? '缺失'}，价格 ${priceId}`
+    );
+  if (price.interval === PlanIntervals.YEAR) {
     if (!paymentId)
       throw new Error(`年付缺少成功付款编号：${userId}/${priceId}`);
     return addFirstYearlySubscriptionCredits(

@@ -67,7 +67,7 @@ async function isLinkedPaymentActive(
   return records.length > 0;
 }
 
-async function getYearlyCreditRecipients(): Promise<MonthlyCreditRecipient[]> {
+async function getYearlyCreditRecipients() {
   const db = await getDb();
   // 年付逐笔查询，避免用户后来购买月付或其他年付时挡住原付款。
   const records = await db
@@ -75,6 +75,8 @@ async function getYearlyCreditRecipients(): Promise<MonthlyCreditRecipient[]> {
       userId: payment.userId,
       priceId: payment.priceId,
       paymentId: payment.invoiceId,
+      interval: payment.interval,
+      type: payment.type,
     })
     .from(payment)
     .innerJoin(user, eq(user.id, payment.userId))
@@ -93,18 +95,34 @@ async function getYearlyCreditRecipients(): Promise<MonthlyCreditRecipient[]> {
         or(isNull(user.banned), eq(user.banned, false))
       )
     );
-  return records.flatMap((record) => {
+  const recipients: MonthlyCreditRecipient[] = [];
+  let errorCount = 0;
+  for (const record of records) {
     const plan = findPlanByPriceId(record.priceId);
+    const price = findConfiguredPriceById(record.priceId);
+    if (
+      websiteConfig.credits.enableCredits &&
+      record.type === PaymentTypes.SUBSCRIPTION &&
+      record.interval === PlanIntervals.YEAR &&
+      (!plan || (plan.credits?.enable && !price))
+    ) {
+      errorCount++;
+      console.error(
+        `年付套餐识别失败：用户 ${record.userId}，付款 ${record.paymentId ?? '缺失'}，价格 ${record.priceId}`
+      );
+      continue;
+    }
     if (
       !plan ||
       plan.isFree ||
       plan.isLifetime ||
       !plan.credits?.enable ||
-      findConfiguredPriceById(record.priceId)?.interval !== PlanIntervals.YEAR
+      price?.interval !== PlanIntervals.YEAR
     )
-      return [];
-    return [{ ...record, paymentId: record.paymentId ?? undefined }];
-  });
+      continue;
+    recipients.push({ ...record, paymentId: record.paymentId ?? undefined });
+  }
+  return { recipients, errorCount };
 }
 
 /**
@@ -213,7 +231,9 @@ export async function distributeCreditsToAllUsers() {
     }
   });
 
-  const yearlyUsers = await getYearlyCreditRecipients();
+  const yearlyResult = await getYearlyCreditRecipients();
+  const yearlyUsers = yearlyResult.recipients;
+  errorCount += yearlyResult.errorCount;
   console.log(
     `distribute credits, lifetime users: ${lifetimeUsers.length}, free users: ${freeUserIds.length}, yearly users: ${yearlyUsers.length}`
   );
