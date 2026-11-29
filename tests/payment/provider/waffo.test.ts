@@ -466,6 +466,67 @@ afterEach(() => {
 });
 
 describe('Waffo 已付款账期', () => {
+  it('退款后平台付款列表暂时为空，本地仍保持失效', async () => {
+    seedPayment();
+    const order = remoteOrder();
+    mockOrder(order);
+    const provider = new WaffoProvider();
+    await deliver(provider, webhook());
+    await deliver(provider, refund(order, '4.95'));
+    order.payments = [];
+    order.status = 'active';
+    await deliver(provider, webhook('subscription.uncanceled'));
+    await deliver(provider, webhook('subscription.uncanceled'));
+    expect(fixtures.state.payment[0]).toMatchObject({
+      status: 'canceled',
+      paid: false,
+      invoiceId: 'PAY_1',
+    });
+  });
+
+  it.each([
+    'month',
+    'year',
+  ] as const)('%s 部分退款后，即使平台仍活跃或取消中，本地也一直失效且不再发积分', async (interval) => {
+    const record = seedPayment();
+    const order = remoteOrder();
+    if (interval === 'year') {
+      record.priceId = 'PROD_year';
+      record.interval = interval;
+      order.subscriptionProduct.id = 'PROD_year';
+      order.currentPeriodEnd = '2027-04-01';
+    }
+    mockOrder(order);
+    const provider = new WaffoProvider();
+    await deliver(provider, webhook());
+    await deliver(provider, refund(order, '4.95'));
+    expect(fixtures.state.payment[0]).toMatchObject({
+      status: 'canceled',
+      paid: false,
+      cancelAtPeriodEnd: false,
+    });
+    for (const status of ['active', 'canceling']) {
+      order.status = status;
+      await deliver(provider, webhook('subscription.uncanceled'));
+      expect(fixtures.state.payment[0]).toMatchObject({
+        status: 'canceled',
+        paid: false,
+        cancelAtPeriodEnd: false,
+      });
+    }
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(0);
+    expect(
+      fixtures.state.creditTransaction.filter(
+        (entry) => entry.type === 'SUBSCRIPTION_RENEWAL'
+      )
+    ).toHaveLength(1);
+    expect(
+      fixtures.state.creditTransaction.filter(
+        (entry) => entry.type === 'REFUND'
+      )
+    ).toHaveLength(1);
+  });
+
   it.each([
     'month',
     'year',
@@ -838,13 +899,11 @@ describe('Waffo 退款', () => {
     expect(fixtures.cancelSubscription).toHaveBeenCalledExactlyOnceWith({
       orderId: 'ORD_1',
     });
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(
-      amount === '9.90' ? 0 : 500
-    );
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(0);
     expect(
       fixtures.state.creditTransaction.filter((row) => row.type === 'REFUND')
     ).toHaveLength(1);
-    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(amount !== '9.90');
+    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(false);
     expect(order.status).toBe('canceling');
   });
   it('取消接口失败时退款已记账，重试仍补做取消且不重复扣积分', async () => {
@@ -858,15 +917,15 @@ describe('Waffo 退款', () => {
       new Error('平台取消暂时失败')
     );
     await expect(deliver(provider, event)).rejects.toThrow('平台取消暂时失败');
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(500);
+    expect(fixtures.state.userCredit[0]?.currentCredits ?? 0).toBe(0);
     expect(fixtures.state.payment[0].cancelAtPeriodEnd).not.toBe(true);
     await deliver(provider, event);
     expect(fixtures.cancelSubscription).toHaveBeenCalledTimes(2);
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(500);
+    expect(fixtures.state.userCredit[0]?.currentCredits ?? 0).toBe(0);
     expect(
       fixtures.state.creditTransaction.filter((row) => row.type === 'REFUND')
     ).toHaveLength(1);
-    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(true);
+    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(false);
   });
   it('平台已受理但响应丢失时，重试读到取消中，不再次调用取消', async () => {
     seedPayment();
@@ -882,10 +941,10 @@ describe('Waffo 退款', () => {
     await expect(deliver(provider, event)).rejects.toThrow('响应超时');
     await deliver(provider, event);
     expect(fixtures.cancelSubscription).toHaveBeenCalledTimes(1);
-    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(true);
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(500);
+    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(false);
+    expect(fixtures.state.userCredit[0]?.currentCredits ?? 0).toBe(0);
   });
-  it('平台取消成功但本地同步失败，重试补齐状态且不重复扣积分', async () => {
+  it('本地退款记账失败时整体回滚，重试成功后再取消平台续费', async () => {
     seedPayment();
     const order = remoteOrder();
     mockOrder(order);
@@ -894,12 +953,12 @@ describe('Waffo 退款', () => {
     const event = refund(order, '4.95');
     fixtures.setFailPaymentUpdate(true);
     await expect(deliver(provider, event)).rejects.toThrow('付款状态写入失败');
-    expect(order.status).toBe('canceling');
+    expect(order.status).toBe('active');
     fixtures.setFailPaymentUpdate(false);
     await deliver(provider, event);
     expect(fixtures.cancelSubscription).toHaveBeenCalledTimes(1);
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(500);
-    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(true);
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(0);
+    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(false);
   });
   it('退款失败不取消订阅，也不扣积分', async () => {
     seedPayment();
@@ -915,7 +974,7 @@ describe('Waffo 退款', () => {
     expect(fixtures.state.userCredit[0].currentCredits).toBe(1000);
     expect(fixtures.state.payment[0].paid).toBe(true);
   });
-  it('订阅部分退款先于发积分，也先取消续费，随后到账不漏扣退款积分', async () => {
+  it('订阅部分退款先到就立即失效，迟到的付款通知也不发积分', async () => {
     seedPayment();
     const order = remoteOrder();
     mockOrder(order);
@@ -923,8 +982,8 @@ describe('Waffo 退款', () => {
     await deliver(provider, refund(order, '4.95'));
     expect(fixtures.cancelSubscription).toHaveBeenCalledTimes(1);
     await deliver(provider, webhook());
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(500);
-    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(true);
+    expect(fixtures.state.userCredit[0]?.currentCredits ?? 0).toBe(0);
+    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(false);
     expect(fixtures.cancelSubscription).toHaveBeenCalledTimes(1);
   });
   it('未收到退款事件时，付款回调查询到退款也补做取消', async () => {
@@ -936,8 +995,8 @@ describe('Waffo 退款', () => {
     expect(fixtures.cancelSubscription).toHaveBeenCalledExactlyOnceWith({
       orderId: 'ORD_1',
     });
-    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(true);
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(500);
+    expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(false);
+    expect(fixtures.state.userCredit[0]?.currentCredits ?? 0).toBe(0);
   });
   it('订阅已终止时退款不再次调用取消，且不恢复付费权益', async () => {
     seedPayment();
@@ -976,7 +1035,7 @@ describe('Waffo 退款', () => {
       status: 'canceled',
       cancelAtPeriodEnd: false,
     });
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(500);
+    expect(fixtures.state.userCredit[0]?.currentCredits ?? 0).toBe(0);
   });
   it('取消响应订单不符时返回失败，不将本地标记成已停止续费', async () => {
     seedPayment();
@@ -992,7 +1051,7 @@ describe('Waffo 退款', () => {
       '返回订单不符'
     );
     expect(fixtures.state.payment[0].cancelAtPeriodEnd).not.toBe(true);
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(500);
+    expect(fixtures.state.userCredit[0]?.currentCredits ?? 0).toBe(0);
   });
   it('取消期间终止回调已落库时，本地同步不重新标记为待取消', async () => {
     seedPayment();
@@ -1034,7 +1093,7 @@ describe('Waffo 退款', () => {
       status: 'canceled',
       cancelAtPeriodEnd: false,
     });
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(500);
+    expect(fixtures.state.userCredit[0]?.currentCredits ?? 0).toBe(0);
     expect(fixtures.cancelSubscription).toHaveBeenCalledTimes(1);
   });
   it('全额退款只收回剩余积分，不扣其他来源积分，重试不重复扣', async () => {

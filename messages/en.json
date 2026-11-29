@@ -568,7 +568,7 @@
           "active": "Active",
           "canceling": "Ends this period",
           "trialing": "Trialing",
-          "canceled": "Canceled",
+          "canceled": "Inactive",
           "expired": "Expired",
           "past_due": "Past due",
           "on_hold": "On hold",

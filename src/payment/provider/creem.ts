@@ -6,6 +6,7 @@ import {
   addSubscriptionCredits,
   confirmRefundSubscriptionCancellation,
   isPaymentFullyRefunded,
+  isSubscriptionPaymentRefunded,
   settlePaymentRefund,
 } from '@/credits/credits';
 import { getCreditPackageById } from '@/credits/server';
@@ -27,6 +28,7 @@ import {
 import { desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getConfirmedSubscriptionPeriod } from '../confirmed-subscription-period';
+import { updateSubscriptionState } from '../subscription-state';
 import {
   type CheckoutResult,
   type CreateCheckoutParams,
@@ -556,7 +558,11 @@ export class CreemProvider implements PaymentProvider {
       console.error('<< No userId found in Creem checkout event');
       return;
     }
-    if (await isPaymentFullyRefunded(userId, this.checkoutReceiptId(object)))
+    if (
+      await (isOneTime
+        ? isPaymentFullyRefunded
+        : isSubscriptionPaymentRefunded)(userId, this.checkoutReceiptId(object))
+    )
       return;
 
     // Update user's customerId
@@ -615,7 +621,8 @@ export class CreemProvider implements PaymentProvider {
     const paymentRecord = existing[0];
     const receiptId = sub.lastTransactionId;
     if (!receiptId) throw new Error(`Creem 订阅付款缺少交易 ID：${sub.id}`);
-    if (await isPaymentFullyRefunded(paymentRecord.userId, receiptId)) return;
+    if (await isSubscriptionPaymentRefunded(paymentRecord.userId, receiptId))
+      return;
     const canonical = await this.client.subscriptions.get(sub.id);
     const currentPeriodStart = sub.currentPeriodStartDate
       ? new Date(sub.currentPeriodStartDate)
@@ -630,7 +637,9 @@ export class CreemProvider implements PaymentProvider {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${paymentRecord.userId}, 0))`
       );
-      if (await isPaymentFullyRefunded(paymentRecord.userId, receiptId, tx))
+      if (
+        await isSubscriptionPaymentRefunded(paymentRecord.userId, receiptId, tx)
+      )
         return;
       const [current] = await tx
         .select()
@@ -712,16 +721,11 @@ export class CreemProvider implements PaymentProvider {
 
     const sub = event.object;
 
-    const db = await getDb();
-    const result = await db
-      .update(payment)
-      .set({
-        status: 'canceled' as PaymentStatus,
-        cancelAtPeriodEnd: !sub.canceledAt,
-        updatedAt: new Date(),
-      })
-      .where(eq(payment.subscriptionId, sub.id))
-      .returning({ id: payment.id });
+    const result = await updateSubscriptionState(sub.id, {
+      status: 'canceled' as PaymentStatus,
+      cancelAtPeriodEnd: !sub.canceledAt,
+      updatedAt: new Date(),
+    });
 
     if (result.length > 0) {
       console.log('<< Marked payment record as canceled');
@@ -743,15 +747,10 @@ export class CreemProvider implements PaymentProvider {
 
     const sub = event.object;
 
-    const db = await getDb();
-    const result = await db
-      .update(payment)
-      .set({
-        cancelAtPeriodEnd: true,
-        updatedAt: new Date(),
-      })
-      .where(eq(payment.subscriptionId, sub.id))
-      .returning({ id: payment.id });
+    const result = await updateSubscriptionState(sub.id, {
+      cancelAtPeriodEnd: true,
+      updatedAt: new Date(),
+    });
 
     if (result.length > 0) {
       console.log('<< Marked payment record as scheduled for cancellation');
@@ -776,16 +775,11 @@ export class CreemProvider implements PaymentProvider {
 
     const sub = event.object;
 
-    const db = await getDb();
-    const result = await db
-      .update(payment)
-      .set({
-        status: 'canceled' as PaymentStatus,
-        paid: false,
-        updatedAt: new Date(),
-      })
-      .where(eq(payment.subscriptionId, sub.id))
-      .returning({ id: payment.id });
+    const result = await updateSubscriptionState(sub.id, {
+      status: 'canceled' as PaymentStatus,
+      paid: false,
+      updatedAt: new Date(),
+    });
 
     if (result.length > 0) {
       console.log('<< Marked payment record as canceled (expired)');
@@ -807,15 +801,10 @@ export class CreemProvider implements PaymentProvider {
 
     const sub = event.object;
 
-    const db = await getDb();
-    const result = await db
-      .update(payment)
-      .set({
-        status: 'past_due' as PaymentStatus,
-        updatedAt: new Date(),
-      })
-      .where(eq(payment.subscriptionId, sub.id))
-      .returning({ id: payment.id });
+    const result = await updateSubscriptionState(sub.id, {
+      status: 'past_due' as PaymentStatus,
+      updatedAt: new Date(),
+    });
 
     if (result.length > 0) {
       console.log('<< Marked payment record as past_due');
@@ -853,18 +842,15 @@ export class CreemProvider implements PaymentProvider {
       const periodEnd = sub.currentPeriodEndDate
         ? new Date(sub.currentPeriodEndDate)
         : null;
-      await db
-        .update(payment)
-        .set({
-          status: 'trialing' as PaymentStatus,
-          paid: true,
-          periodStart,
-          periodEnd,
-          trialStart: periodStart,
-          trialEnd: periodEnd,
-          updatedAt: new Date(),
-        })
-        .where(eq(payment.subscriptionId, sub.id));
+      await updateSubscriptionState(sub.id, {
+        status: 'trialing' as PaymentStatus,
+        paid: true,
+        periodStart,
+        periodEnd,
+        trialStart: periodStart,
+        trialEnd: periodEnd,
+        updatedAt: new Date(),
+      });
     } else {
       // No record yet — checkout.completed will create it
       console.log(
@@ -885,15 +871,10 @@ export class CreemProvider implements PaymentProvider {
 
     const sub = event.object;
 
-    const db = await getDb();
-    const result = await db
-      .update(payment)
-      .set({
-        status: 'paused' as PaymentStatus,
-        updatedAt: new Date(),
-      })
-      .where(eq(payment.subscriptionId, sub.id))
-      .returning({ id: payment.id });
+    const result = await updateSubscriptionState(sub.id, {
+      status: 'paused' as PaymentStatus,
+      updatedAt: new Date(),
+    });
 
     if (result.length > 0) {
       console.log('<< Marked payment record as paused');
@@ -930,22 +911,19 @@ export class CreemProvider implements PaymentProvider {
     if (existing.length > 0) {
       if (
         existing[0].invoiceId &&
-        (await isPaymentFullyRefunded(
+        (await isSubscriptionPaymentRefunded(
           existing[0].userId,
           existing[0].invoiceId
         ))
       )
         return;
-      await db
-        .update(payment)
-        .set({
-          status: 'active' as PaymentStatus,
-          // 付费状态和账期只由 checkout.completed 或 subscription.paid 确认。
-          cancelAtPeriodEnd:
-            sub.status === 'scheduled_cancel' || existing[0].cancelAtPeriodEnd,
-          updatedAt: new Date(),
-        })
-        .where(eq(payment.subscriptionId, sub.id));
+      await updateSubscriptionState(sub.id, {
+        status: 'active' as PaymentStatus,
+        // 付费状态和账期只由 checkout.completed 或 subscription.paid 确认。
+        cancelAtPeriodEnd:
+          sub.status === 'scheduled_cancel' || existing[0].cancelAtPeriodEnd,
+        updatedAt: new Date(),
+      });
       console.log('<< Updated subscription record to active with period dates');
     } else {
       // No record yet — this event arrived before checkout.completed.
@@ -988,11 +966,7 @@ export class CreemProvider implements PaymentProvider {
       if (sub.status === 'active' || sub.status === 'trialing') {
         updateSet.status = sub.status as PaymentStatus;
       }
-
-      await db
-        .update(payment)
-        .set(updateSet)
-        .where(eq(payment.subscriptionId, sub.id));
+      await updateSubscriptionState(sub.id, updateSet);
       console.log('<< Updated subscription record from subscription.update');
     } else {
       console.log('<< No existing record for subscription.update, skipping');
@@ -1260,7 +1234,7 @@ export class CreemProvider implements PaymentProvider {
           sql`select pg_advisory_xact_lock(hashtextextended(${userId}, 0))`
         );
         if (
-          await isPaymentFullyRefunded(
+          await isSubscriptionPaymentRefunded(
             userId,
             this.checkoutReceiptId(object),
             tx

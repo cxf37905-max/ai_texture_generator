@@ -85,6 +85,13 @@ export async function applyRecordedPaymentRefund(
     if (!details) continue;
     let reclaimed = 0;
     for (const grant of grants) {
+      if (
+        details.endsSubscription &&
+        !details.fullRefund &&
+        grant.expirationDate &&
+        grant.expirationDate <= new Date()
+      )
+        continue;
       const remaining = grant.remainingAmount ?? 0;
       const previous = details.reclaimedByGrant[grant.id] ?? 0;
       const target = Math.floor(
@@ -92,7 +99,7 @@ export async function applyRecordedPaymentRefund(
       );
       const deduction = Math.min(
         remaining,
-        details.fullRefund
+        details.fullRefund || details.endsSubscription
           ? remaining
           : Math.max(
               0,
@@ -159,6 +166,26 @@ export async function isPaymentFullyRefunded(
   return refunds.some(
     (refund) => refundCreditDetails(refund.description)?.fullRefund
   );
+}
+
+export async function isSubscriptionPaymentRefunded(
+  userId: string,
+  paymentId: string,
+  transaction?: CreditDatabaseTransaction
+) {
+  const db = transaction ?? (await getDb());
+  const [refund] = await db
+    .select({ id: creditTransaction.id })
+    .from(creditTransaction)
+    .where(
+      and(
+        eq(creditTransaction.userId, userId),
+        eq(creditTransaction.paymentId, paymentId),
+        eq(creditTransaction.type, CREDIT_TRANSACTION_TYPE.REFUND)
+      )
+    )
+    .limit(1);
+  return Boolean(refund);
 }
 
 // 支付商只提供已验签、已向平台确认的退款事实，共用数据库和积分规则。
@@ -240,6 +267,7 @@ export async function settlePaymentRefund(input: {
         originalAmount,
         refundedAmount,
         fullRefund: Boolean(fullRefund),
+        ...(record.type === 'subscription' ? { endsSubscription: true } : {}),
         reclaimedByGrant: {},
         ...(input.reclaimByGrant
           ? { reclaimByGrant: input.reclaimByGrant }
@@ -258,10 +286,11 @@ export async function settlePaymentRefund(input: {
           JSON.stringify(details),
       });
     }
-    if (duplicate && input.reclaimByGrant) {
+    if (duplicate && (input.reclaimByGrant || record.type === 'subscription')) {
       const details = refundCreditDetails(duplicate.description);
       if (!details) throw new Error(`退款积分记账缺失：${input.refundId}`);
-      details.reclaimByGrant = input.reclaimByGrant;
+      if (input.reclaimByGrant) details.reclaimByGrant = input.reclaimByGrant;
+      if (record.type === 'subscription') details.endsSubscription = true;
       await tx
         .update(creditTransaction)
         .set({
@@ -274,7 +303,7 @@ export async function settlePaymentRefund(input: {
     }
     await applyRecordedPaymentRefund(tx, record.userId, paymentId);
     const affectsAccess =
-      fullRefund &&
+      (fullRefund || current.type === 'subscription') &&
       (current.type === 'one_time' ||
         ((input.latestPaymentId ?? current.invoiceId) === paymentId &&
           (current.invoiceId === record.invoiceId ||
@@ -285,6 +314,9 @@ export async function settlePaymentRefund(input: {
         .set({
           paid: false,
           status: 'canceled',
+          ...(current.type === 'subscription' && !current.invoiceId
+            ? { invoiceId: paymentId }
+            : {}),
           cancelAtPeriodEnd: false,
           webhookProcessedAt: input.processedAt ?? new Date(),
           updatedAt: new Date(),
@@ -495,6 +527,12 @@ export async function addCredits({
   const grantInTransaction = async (tx: CreditDatabaseTransaction) => {
     if (!websiteConfig.credits.enableCredits) return false;
     await lockUserCredits(tx, userId);
+    if (
+      type === CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL &&
+      paymentId &&
+      (await isSubscriptionPaymentRefunded(userId, paymentId, tx))
+    )
+      return false;
     const transaction = await tx
       .insert(creditTransaction)
       .values({

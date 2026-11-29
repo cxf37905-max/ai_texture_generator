@@ -6,6 +6,7 @@ import {
   addSubscriptionCredits,
   confirmRefundSubscriptionCancellation,
   isPaymentFullyRefunded,
+  isSubscriptionPaymentRefunded,
   settlePaymentRefund,
   type CreditDatabaseTransaction,
 } from '@/credits/credits';
@@ -23,6 +24,7 @@ import { sendPaymentNotification } from '@/notification';
 import { desc, eq, sql } from 'drizzle-orm';
 import { Stripe } from 'stripe';
 import { getConfirmedSubscriptionPeriod } from '../confirmed-subscription-period';
+import { updateSubscriptionState } from '../subscription-state';
 import {
   type CheckoutResult,
   type CreateCheckoutParams,
@@ -734,6 +736,8 @@ export class StripeProvider implements PaymentProvider {
     console.log('>> Update subscription payment record');
 
     try {
+      if (await isSubscriptionPaymentRefunded(paymentRecord.userId, invoice.id))
+        return;
       let subscriptionId = invoice.subscription as string | null;
 
       // If invoice.subscription is null, try to use paymentRecord.subscriptionId
@@ -789,7 +793,13 @@ export class StripeProvider implements PaymentProvider {
         await tx.execute(
           sql`select pg_advisory_xact_lock(hashtextextended(${paymentRecord.userId}, 0))`
         );
-        if (await isPaymentFullyRefunded(paymentRecord.userId, invoice.id, tx))
+        if (
+          await isSubscriptionPaymentRefunded(
+            paymentRecord.userId,
+            invoice.id,
+            tx
+          )
+        )
           return;
         const [current] = await tx
           .select()
@@ -1085,12 +1095,10 @@ export class StripeProvider implements PaymentProvider {
       updatedAt: new Date(),
     };
 
-    const db = await getDb();
-    const result = await db
-      .update(payment)
-      .set(updateFields)
-      .where(eq(payment.subscriptionId, stripeSubscription.id))
-      .returning({ id: payment.id });
+    const result = await updateSubscriptionState(
+      stripeSubscription.id,
+      updateFields
+    );
 
     if (result.length > 0) {
       console.log('<< Updated payment record for subscription');
@@ -1114,17 +1122,12 @@ export class StripeProvider implements PaymentProvider {
   ): Promise<void> {
     console.log('>> Handle subscription deletion:', stripeSubscription.id);
 
-    const db = await getDb();
-    const result = await db
-      .update(payment)
-      .set({
-        status: this.mapSubscriptionStatusToPaymentStatus(
-          stripeSubscription.status
-        ),
-        updatedAt: new Date(),
-      })
-      .where(eq(payment.subscriptionId, stripeSubscription.id))
-      .returning({ id: payment.id });
+    const result = await updateSubscriptionState(stripeSubscription.id, {
+      status: this.mapSubscriptionStatusToPaymentStatus(
+        stripeSubscription.status
+      ),
+      updatedAt: new Date(),
+    });
 
     if (result.length > 0) {
       console.log('<< Marked payment record for subscription as canceled');

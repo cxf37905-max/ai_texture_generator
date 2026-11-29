@@ -4,6 +4,7 @@ import {
   addCredits,
   addLifetimeMonthlyCredits,
   addSubscriptionCredits,
+  isSubscriptionPaymentRefunded,
   settlePaymentRefund,
 } from '@/credits/credits';
 import { getCreditPackageById } from '@/credits/server';
@@ -636,8 +637,17 @@ export class WaffoProvider implements PaymentProvider {
   ): Promise<boolean> {
     const receipt = latestSuccessfulPayment(order);
     const subscription = record.type === PaymentTypes.SUBSCRIPTION;
+    const latestPaymentId = receipt?.id ?? record.invoiceId;
     const refunded =
-      receipt?.isFullyRefunded && receipt.refundStatus === 'refunded';
+      (receipt?.isFullyRefunded && receipt.refundStatus === 'refunded') ||
+      (subscription &&
+        (receipt?.refunds.some((refund) => refund.status === 'succeeded') ||
+          (latestPaymentId &&
+            (await isSubscriptionPaymentRefunded(
+              record.userId,
+              latestPaymentId,
+              db
+            )))));
     const payable =
       receipt &&
       !refunded &&
@@ -775,9 +785,9 @@ export class WaffoProvider implements PaymentProvider {
         status: refunded ? 'canceled' : status,
         paid: Boolean(payable),
         subscriptionId: subscription ? order.id : null,
-        invoiceId: receipt?.id ?? null,
+        invoiceId: receipt?.id ?? (subscription ? record.invoiceId : null),
         ...confirmedPeriod,
-        cancelAtPeriodEnd: order.status === 'canceling',
+        cancelAtPeriodEnd: !refunded && order.status === 'canceling',
         webhookProcessedAt: eventDate,
         updatedAt: new Date(),
       })

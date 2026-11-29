@@ -1195,7 +1195,9 @@ describe('多笔订阅逐笔发放与防重', () => {
     }
   });
 
-  it('退款只停止原付款发放，另一笔年付和月付积分不被回收', async () => {
+  it.each([
+    4950, 9900,
+  ])('退款 %s 只停止原付款发放，另一笔年付和月付积分不被回收', async (refundedAmount) => {
     const refunded = await addPaidSubscription('pay_refund', 'PROD_year');
     await addPaidSubscription('pay_keep', 'PROD_year');
     await addPaidSubscription('pay_month', 'PROD_month');
@@ -1205,8 +1207,8 @@ describe('多笔订阅逐笔发放与防重', () => {
       record: refunded as Parameters<typeof settlePaymentRefund>[0]['record'],
       paymentId: 'pay_refund',
       originalAmount: 9900,
-      refundedAmount: 9900,
-      fullRefund: true,
+      refundedAmount,
+      fullRefund: refundedAmount === 9900,
     });
     expect(balance()).toBe(2000);
     vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
@@ -1224,8 +1226,13 @@ describe('多笔订阅逐笔发放与防重', () => {
   });
 
   it.each(
-    priceIds
-  )('六种订阅同时存在时，全退 %s 不扣其他付款的积分', async (refundedPriceId) => {
+    priceIds.flatMap((refundedPriceId) =>
+      [false, true].map((fullRefund) => ({ refundedPriceId, fullRefund }))
+    )
+  )('六种订阅同时存在时，退款 $refundedPriceId、全退=$fullRefund 不扣其他付款的积分', async ({
+    refundedPriceId,
+    fullRefund,
+  }) => {
     configureCurrentPlans();
     const records = new Map<string, Row>();
     for (const priceId of priceIds)
@@ -1250,8 +1257,8 @@ describe('多笔订阅逐笔发放与防重', () => {
       >[0]['record'],
       paymentId: `pay_${refundedPriceId}`,
       originalAmount: price.amount,
-      refundedAmount: price.amount,
-      fullRefund: true,
+      refundedAmount: fullRefund ? price.amount : Math.floor(price.amount / 2),
+      fullRefund,
     });
     expect(balance()).toBe(before - plan.credits.amount);
     for (const grant of grants())
@@ -2451,6 +2458,112 @@ describe('Dodo 付款、权益和积分', () => {
 });
 
 describe('Dodo 退款与统一积分事务', () => {
+  it('退款后成功付款列表暂时为空，试用或激活通知也不能绕过本地退款记录', async () => {
+    seed();
+    const receipt = paymentReceipt();
+    const subscription = subscriptionRecord();
+    remote(receipt, subscription);
+    const provider = new DodoProvider();
+    await deliver(provider);
+    await deliver(provider, refund(receipt, 495));
+    fixtures.listPayments.mockImplementation(() => ({
+      async *[Symbol.asyncIterator]() {},
+    }));
+    subscription.trial_period_days = 90;
+    await deliver(provider, event('subscription.active'));
+    expect(current()).toMatchObject({ status: 'canceled', paid: false });
+    expect(balance()).toBe(0);
+  });
+
+  it.each([
+    'month',
+    'year',
+  ] as const)('%s 部分退款成功后立即失效，平台仍活跃或撤销取消也不恢复积分发放', async (interval) => {
+    const record = seed();
+    const priceId = interval === 'year' ? 'PROD_year' : 'PROD_month';
+    Object.assign(record, { priceId, interval });
+    const receipt = paymentReceipt();
+    receipt.metadata.priceId = priceId;
+    const subscription = subscriptionRecord();
+    Object.assign(subscription, {
+      product_id: priceId,
+      payment_frequency_interval: interval === 'year' ? 'Year' : 'Month',
+      next_billing_date:
+        interval === 'year' ? '2027-04-01T12:00:00Z' : '2026-05-01T12:00:00Z',
+    });
+    subscription.metadata.priceId = priceId;
+    remote(receipt, subscription);
+    const provider = new DodoProvider();
+    await deliver(provider);
+    await consumeCredits({
+      userId: 'user-1',
+      amount: 200,
+      description: '退款前已用积分',
+    });
+    await addCredits({
+      userId: 'user-1',
+      amount: 50,
+      type: 'REGISTER_GIFT',
+      description: '不属于退款的赠送积分',
+      idempotencyKey: 'keep-gift',
+    });
+    const notification = refund(receipt, 495);
+    await deliver(provider, notification);
+    await deliver(provider, notification);
+    expect(record).toMatchObject({
+      status: 'canceled',
+      paid: false,
+      cancelAtPeriodEnd: false,
+    });
+    expect(balance()).toBe(50);
+    expect(refunds()).toHaveLength(1);
+    expect(refunds()[0].description).toContain('"fullRefund":false');
+    expect(refunds()[0].description).toContain('"endsSubscription":true');
+    subscription.cancel_at_next_billing_date = false;
+    for (const type of [
+      'payment.succeeded',
+      'subscription.active',
+      'subscription.unpaused',
+      'subscription.updated',
+    ]) {
+      await deliver(provider, event(type));
+      expect(record).toMatchObject({ status: 'canceled', paid: false });
+      expect(await checkPremiumAccess('user-1')).toBe(false);
+    }
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    await batchAddYearlyUsersMonthlyCredits([
+      { userId: 'user-1', priceId, paymentId: 'pay_1' },
+    ]);
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_1')
+    ).toHaveLength(1);
+    expect(balance()).toBe(50);
+  });
+
+  it.each([
+    'month',
+    'year',
+  ] as const)('%s 部分退款先于付款成功通知时，迟到通知不能开通或发首期', async (interval) => {
+    Object.assign(seed(), {
+      priceId: interval === 'year' ? 'PROD_year' : 'PROD_month',
+      interval,
+    });
+    const receipt = paymentReceipt();
+    const subscription = subscriptionRecord();
+    Object.assign(subscription, {
+      product_id: interval === 'year' ? 'PROD_year' : 'PROD_month',
+      payment_frequency_interval: interval === 'year' ? 'Year' : 'Month',
+    });
+    remote(receipt, subscription);
+    const provider = new DodoProvider();
+    await deliver(provider, refund(receipt, 495));
+    await deliver(provider);
+    await deliver(provider, event('subscription.active'));
+    expect(current()).toMatchObject({ status: 'canceled', paid: false });
+    expect(balance()).toBe(0);
+    expect(grants()).toHaveLength(0);
+  });
+
   it('后台按剩余积分价值退款，成功后收回全部剩余积分，金额取整不留下积分', async () => {
     seed();
     fixtures.plans[0].credits.amount = 200;
@@ -2491,9 +2604,9 @@ describe('Dodo 退款与统一积分事务', () => {
     expect(refunds()).toHaveLength(1);
     expect(refunds()[0].amount).toBe(-37);
     expect(current()).toMatchObject({
-      status: 'active',
-      paid: true,
-      cancelAtPeriodEnd: true,
+      status: 'canceled',
+      paid: false,
+      cancelAtPeriodEnd: false,
     });
     expect(fixtures.state.paymentRefundRequest[0].status).toBe('succeeded');
   });
@@ -2598,7 +2711,7 @@ describe('Dodo 退款与统一积分事务', () => {
     );
   });
 
-  it('部分退款按比例收回积分并停止续费，保留当期权益', async () => {
+  it('部分退款立即收回本单剩余可用积分并使本地权益失效', async () => {
     seed();
     const receipt = paymentReceipt();
     const subscription = subscriptionRecord();
@@ -2606,11 +2719,11 @@ describe('Dodo 退款与统一积分事务', () => {
     const provider = new DodoProvider();
     await deliver(provider);
     await deliver(provider, refund(receipt, 495));
-    expect(balance()).toBe(500);
+    expect(balance()).toBe(0);
     expect(current()).toMatchObject({
-      status: 'active',
-      paid: true,
-      cancelAtPeriodEnd: true,
+      status: 'canceled',
+      paid: false,
+      cancelAtPeriodEnd: false,
     });
     expect(subscription.cancel_at_next_billing_date).toBe(true);
   });
@@ -2641,11 +2754,11 @@ describe('Dodo 退款与统一积分事务', () => {
     await expect(deliver(provider, notification)).rejects.toThrow(
       '模拟远端取消失败'
     );
-    expect(balance()).toBe(500);
+    expect(balance()).toBe(0);
     await deliver(provider, notification);
-    expect(balance()).toBe(500);
+    expect(balance()).toBe(0);
     expect(refunds()).toHaveLength(1);
-    expect(current().cancelAtPeriodEnd).toBe(true);
+    expect(current().cancelAtPeriodEnd).toBe(false);
     expect(fixtures.cancelSubscription).toHaveBeenCalledTimes(2);
   });
 
@@ -2671,7 +2784,7 @@ describe('Dodo 退款与统一积分事务', () => {
     await deliver(provider);
     refund(receipt, 495);
     await deliver(provider, event('subscription.updated'));
-    expect(balance()).toBe(500);
+    expect(balance()).toBe(0);
     expect(subscription.cancel_at_next_billing_date).toBe(true);
   });
 

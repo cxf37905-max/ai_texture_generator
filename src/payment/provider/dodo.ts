@@ -5,6 +5,7 @@ import {
   addSubscriptionCredits,
   hasRecordedPaymentRefund,
   isPaymentFullyRefunded,
+  isSubscriptionPaymentRefunded,
   settlePaymentRefund,
   type CreditDatabaseTransaction,
 } from '@/credits/credits';
@@ -435,8 +436,12 @@ export class DodoProvider implements PaymentProvider {
           : [];
         const refunded =
           currentReceipt?.refund_status === 'full' ||
+          (record.type === PaymentTypes.SUBSCRIPTION &&
+            refundable.length > 0) ||
           (currentReceipt &&
-            (await isPaymentFullyRefunded(
+            (await (record.type === PaymentTypes.SUBSCRIPTION
+              ? isSubscriptionPaymentRefunded
+              : isPaymentFullyRefunded)(
               userId,
               currentReceipt.payment_id,
               tx
@@ -664,10 +669,15 @@ export class DodoProvider implements PaymentProvider {
     receipt: DodoPayment | undefined,
     eventDate: Date
   ) {
+    const latestPaymentId = latest?.payment_id ?? record.invoiceId;
     const latestRefunded =
-      latest &&
-      (latest.refund_status === 'full' ||
-        (await isPaymentFullyRefunded(record.userId, latest.payment_id, tx)));
+      latest?.refund_status === 'full' ||
+      (subscription &&
+        latest?.refunds.some((refund) => refund.status === 'succeeded')) ||
+      (latestPaymentId &&
+        (await (subscription
+          ? isSubscriptionPaymentRefunded
+          : isPaymentFullyRefunded)(record.userId, latestPaymentId, tx)));
     const trialEnd = subscription && this.trialEnd(subscription);
     const statusMap: Record<string, PaymentStatus> = {
       pending: 'incomplete',

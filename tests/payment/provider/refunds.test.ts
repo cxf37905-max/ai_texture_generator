@@ -353,6 +353,7 @@ import { StripeProvider } from '@/payment/provider/stripe';
 import { CreemProvider } from '@/payment/provider/creem';
 import { PaypalProvider } from '@/payment/provider/paypal';
 import { addCredits, settlePaymentRefund } from '@/credits/credits';
+import { updateSubscriptionState } from '@/payment/subscription-state';
 
 function seed(scene = 'subscription') {
   const record: any = {
@@ -555,18 +556,89 @@ describe.each([
   'creem',
   'paypal',
 ])('%s 退款业务一致性', (provider) => {
-  it('部分退款回收对应积分、停止续费、保留注册积分和当前权益', async () => {
+  it('部分退款回收对应积分、停止续费、保留注册积分并立即使本地权益失效', async () => {
     seed();
     await deliver(provider);
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(350);
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(50);
     expect(fixtures.state.creditTransaction[1].remainingAmount).toBe(50);
     expect(fixtures.state.payment[0]).toMatchObject({
-      paid: true,
-      status: 'active',
-      cancelAtPeriodEnd: true,
+      paid: false,
+      status: 'canceled',
+      cancelAtPeriodEnd: false,
     });
     expect(remote.cancel).toHaveBeenCalledTimes(1);
   });
+  it('部分退款后，平台迟到的活跃或试用状态不能恢复本地权益', async () => {
+    seed();
+    await deliver(provider);
+    const subscription = remote.subscription as Row;
+    Object.assign(subscription, {
+      status: 'active',
+      customer: 'CUSTOMER1',
+      items: {
+        data: [{ price: { id: 'PROD_month' }, plan: { interval: 'month' } }],
+      },
+      currentPeriodStartDate: '2026-04-01T12:00:00Z',
+      currentPeriodEndDate: '2027-04-01T12:00:00Z',
+    });
+    if (provider === 'stripe') {
+      await new StripeProvider().handleWebhookEvent(
+        JSON.stringify({
+          type: 'customer.subscription.updated',
+          data: { object: { id: 'SUB1' } },
+        }),
+        'valid'
+      );
+    } else if (provider === 'creem') {
+      for (const eventType of [
+        'subscription.active',
+        'subscription.update',
+        'subscription.trialing',
+        'subscription.scheduled_cancel',
+        'subscription.past_due',
+        'subscription.paused',
+      ]) {
+        const payload = JSON.stringify({
+          id: 'LATE',
+          eventType,
+          created_at: Date.now(),
+          object: subscription,
+        });
+        await new CreemProvider().handleWebhookEvent(
+          payload,
+          createHmac('sha256', 'test-placeholder').update(payload).digest('hex')
+        );
+      }
+    } else {
+      const headers = new Headers(
+        Object.fromEntries(
+          [
+            'auth-algo',
+            'cert-url',
+            'transmission-id',
+            'transmission-sig',
+            'transmission-time',
+          ].map((name) => [`paypal-${name}`, 'test-placeholder'])
+        )
+      );
+      await new PaypalProvider().handleWebhookEvent(
+        JSON.stringify({
+          id: 'LATE',
+          event_type: 'BILLING.SUBSCRIPTION.ACTIVATED',
+          resource: { id: 'SUB1' },
+        }),
+        'valid',
+        headers
+      );
+    }
+    expect(fixtures.state.payment[0]).toMatchObject({
+      status: 'canceled',
+      paid: false,
+      cancelAtPeriodEnd: false,
+    });
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(50);
+  });
+
   it('全额退款回收未使用积分，撤销当前付款权益', async () => {
     seed();
     await deliver(provider, 1000);
@@ -603,13 +675,13 @@ describe.each([
           : 'canceled';
     await deliver(provider);
     expect(remote.cancel).not.toHaveBeenCalled();
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(350);
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(50);
   });
   it('相同退款通知重复发送不重复扣积分', async () => {
     seed();
     await deliver(provider);
     await deliver(provider);
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(350);
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(50);
     expect(
       fixtures.state.creditTransaction.filter((row) => row.type === 'REFUND')
     ).toHaveLength(1);
@@ -620,7 +692,7 @@ describe.each([
     await expect(deliver(provider)).rejects.toThrow();
     expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(false);
     await deliver(provider);
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(350);
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(50);
     expect(remote.cancel).toHaveBeenCalledTimes(2);
   });
   it.each([
@@ -636,6 +708,162 @@ describe.each([
 });
 
 describe('通用退款事务与乱序', () => {
+  it('退款先于付款入账时保存已核实的付款编号，后续激活不能绕过退款记录', async () => {
+    const record = seed();
+    record.invoiceId = null;
+    await settlePaymentRefund({
+      provider: 'stripe',
+      refundId: 'EARLY',
+      record,
+      paymentId: 'RECEIPT1',
+      latestPaymentId: 'RECEIPT1',
+      originalAmount: 1000,
+      refundedAmount: 500,
+    });
+    await updateSubscriptionState('SUB1', { status: 'active', paid: true });
+    expect(record).toMatchObject({
+      invoiceId: 'RECEIPT1',
+      status: 'canceled',
+      paid: false,
+    });
+  });
+
+  it('生成失败退还的独立积分不会被当成订阅退款，也不会被其他订单退款回收', async () => {
+    const record = seed();
+    await addCredits({
+      userId: 'USER1',
+      amount: 40,
+      type: 'REFUND',
+      description: 'AI texture generation failed: unrelated-job',
+      idempotencyKey: 'texture-refund:unrelated-job',
+    });
+    await updateSubscriptionState('SUB1', { status: 'active' });
+    expect(record.status).toBe('active');
+    await settlePaymentRefund({
+      provider: 'stripe',
+      refundId: 'SUBSCRIPTION_REFUND',
+      record,
+      paymentId: 'RECEIPT1',
+      originalAmount: 1000,
+      refundedAmount: 500,
+    });
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(90);
+    expect(
+      fixtures.state.creditTransaction.find(
+        (entry) => entry.idempotencyKey === 'texture-refund:unrelated-job'
+      )?.remainingAmount
+    ).toBe(40);
+    expect(record.status).toBe('canceled');
+  });
+
+  it('激活回调等待用户锁期间退款已成功，拿到锁后必须读取退款事实', async () => {
+    const record = seed();
+    fixtures.db.execute.mockImplementationOnce(async () => {
+      await settlePaymentRefund({
+        provider: 'stripe',
+        refundId: 'LOCKED_REFUND',
+        record,
+        paymentId: 'RECEIPT1',
+        originalAmount: 1000,
+        refundedAmount: 500,
+      });
+    });
+    await updateSubscriptionState('SUB1', {
+      status: 'active',
+      paid: true,
+      cancelAtPeriodEnd: true,
+    });
+    expect(fixtures.state.payment[0]).toMatchObject({
+      status: 'canceled',
+      paid: false,
+      cancelAtPeriodEnd: false,
+    });
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(50);
+  });
+
+  it.each([
+    500, 1000,
+  ])('旧账期退款 %s 只收旧积分，不撤销新账期的权益和积分', async (refundedAmount) => {
+    const record = seed();
+    record.invoiceId = 'RECEIPT2';
+    await addCredits({
+      userId: 'USER1',
+      amount: 500,
+      type: 'SUBSCRIPTION_RENEWAL',
+      description: '后来购买的新账期',
+      paymentId: 'RECEIPT2',
+      idempotencyKey: 'new-paid-period',
+    });
+    await settlePaymentRefund({
+      provider: 'stripe',
+      refundId: 'OLD_REFUND',
+      record,
+      paymentId: 'RECEIPT1',
+      originalAmount: 1000,
+      refundedAmount,
+    });
+    expect(fixtures.state.payment[0]).toMatchObject({
+      paid: true,
+      status: 'active',
+      invoiceId: 'RECEIPT2',
+    });
+    expect(
+      fixtures.state.creditTransaction.find(
+        (entry) => entry.paymentId === 'RECEIPT2'
+      )?.remainingAmount
+    ).toBe(500);
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(550);
+  });
+
+  it.each([
+    'credit',
+    'lifetime',
+  ])('%s 一次性订单部分退款仍保留原来的按比例回收规则', async (scene) => {
+    const record = seed(scene);
+    await settlePaymentRefund({
+      provider: 'stripe',
+      refundId: 'ONETIME_REFUND',
+      record,
+      paymentId: 'RECEIPT1',
+      originalAmount: 1000,
+      refundedAmount: 500,
+    });
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(350);
+    expect(fixtures.state.payment[0].paid).toBe(true);
+  });
+
+  it('部分退款只回收尚可使用的订阅积分，已过期额度仍交给原过期清理流程', async () => {
+    const record = seed();
+    fixtures.state.creditTransaction.push({
+      id: 'EXPIRED_GRANT',
+      userId: 'USER1',
+      paymentId: 'RECEIPT1',
+      type: 'SUBSCRIPTION_RENEWAL',
+      amount: 200,
+      remainingAmount: 200,
+      expirationDate: new Date(Date.now() - 1000),
+    });
+    fixtures.state.userCredit[0].currentCredits += 200;
+    await settlePaymentRefund({
+      provider: 'stripe',
+      refundId: 'AVAILABLE_ONLY',
+      record,
+      paymentId: 'RECEIPT1',
+      originalAmount: 1000,
+      refundedAmount: 500,
+    });
+    expect(
+      fixtures.state.creditTransaction.find((entry) => entry.id === 'GRANT1')
+        ?.remainingAmount
+    ).toBe(0);
+    expect(
+      fixtures.state.creditTransaction.find(
+        (entry) => entry.id === 'EXPIRED_GRANT'
+      )?.remainingAmount
+    ).toBe(200);
+    expect(fixtures.state.userCredit[0].currentCredits).toBe(250);
+  });
+
   it('退款查询后新续费已入账时，不使用旧快照撤销新账期', async () => {
     const current = seed();
     const snapshot = { ...current };
@@ -686,7 +914,7 @@ describe('通用退款事务与乱序', () => {
     expect(fixtures.state.userCredit[0].currentCredits).toBe(50);
     expect(fixtures.state.payment[0].paid).toBe(false);
   });
-  it('退款先到、积分后发时仍按退款比例结算', async () => {
+  it('订阅部分退款先到时，迟到的积分发放也必须跳过', async () => {
     const record = seed();
     fixtures.state.creditTransaction = [];
     fixtures.state.userCredit = [];
@@ -706,7 +934,7 @@ describe('通用退款事务与乱序', () => {
       paymentId: 'RECEIPT1',
       idempotencyKey: 'GRANT1',
     });
-    expect(fixtures.state.userCredit[0].currentCredits).toBe(500);
+    expect(fixtures.state.userCredit).toHaveLength(0);
   });
   it('历史付款退款不撤销后续已支付账期', async () => {
     const record = seed();

@@ -7,6 +7,7 @@ import {
   confirmRefundSubscriptionCancellation,
   hasRecordedPaymentRefund,
   isPaymentFullyRefunded,
+  isSubscriptionPaymentRefunded,
   settlePaymentRefund,
 } from '@/credits/credits';
 import { getCreditPackageById } from '@/credits/server';
@@ -17,6 +18,7 @@ import { findConfiguredPriceById, findPlanByPlanId } from '@/lib/price-plan';
 import { sendPaymentNotification } from '@/notification';
 import { eq, sql } from 'drizzle-orm';
 import { getConfirmedSubscriptionPeriod } from '../confirmed-subscription-period';
+import { updateSubscriptionState } from '../subscription-state';
 import {
   type CheckoutResult,
   type CreateCheckoutParams,
@@ -472,18 +474,20 @@ async function syncPaypalSubscription(
     (record.cancelAtPeriodEnd || (await hasRecordedPaymentRefund(record))) &&
     Boolean(record.periodEnd && record.periodEnd > new Date()) &&
     subscription.status === 'CANCELLED';
-  const db = await getDb();
-  await db
-    .update(payment)
-    .set({
-      customerId: subscription.subscriber?.payer_id ?? record.customerId,
-      status: retainPaidPeriod
+  const refunded = record.invoiceId
+    ? await isSubscriptionPaymentRefunded(record.userId, record.invoiceId)
+    : false;
+  await updateSubscriptionState(subscriptionId, {
+    customerId: subscription.subscriber?.payer_id ?? record.customerId,
+    status: refunded
+      ? 'canceled'
+      : retainPaidPeriod
         ? 'active'
         : (statusOverride ?? paymentStatus(subscription.status)),
-      // 排期和状态通知不延长已付款账期，成功扣款由 sale 单独确认。
-      updatedAt: new Date(),
-    })
-    .where(eq(payment.id, record.id));
+    ...(refunded ? { paid: false, cancelAtPeriodEnd: false } : {}),
+    // 排期和状态通知不延长已付款账期，成功扣款由 sale 单独确认。
+    updatedAt: new Date(),
+  });
 }
 
 async function settlePaypalSubscriptionSale(
@@ -494,7 +498,7 @@ async function settlePaypalSubscriptionSale(
   const record = await findPaypalPaymentBySubscription(subscriptionId);
   if (!record) throw new Error(`找不到 PayPal 订阅记录：${subscriptionId}`);
   if (record.invoiceId === saleId) return;
-  if (await isPaymentFullyRefunded(record.userId, saleId)) return;
+  if (await isSubscriptionPaymentRefunded(record.userId, saleId)) return;
   const subscription: PaypalSubscription =
     await api.getSubscription(subscriptionId);
   const sale = await api.request<PaypalReceipt>(
@@ -533,7 +537,7 @@ async function settlePaypalSubscriptionSale(
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${record.userId}, 0))`
     );
-    if (await isPaymentFullyRefunded(record.userId, saleId, tx)) return;
+    if (await isSubscriptionPaymentRefunded(record.userId, saleId, tx)) return;
     if (websiteConfig.credits.enableCredits) {
       await addSubscriptionCredits(
         record.userId,

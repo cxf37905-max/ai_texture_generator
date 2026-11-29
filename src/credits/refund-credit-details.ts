@@ -3,6 +3,7 @@ export interface RefundCreditDetails {
   originalAmount: number;
   refundedAmount: number;
   fullRefund: boolean;
+  endsSubscription?: boolean;
   reclaimedByGrant: Record<string, number>;
   reclaimByGrant?: Record<string, number>;
 }
@@ -24,6 +25,8 @@ export function readRefundCreditDetails(description: string | null) {
     details.refundedAmount <= 0 ||
     details.refundedAmount > details.originalAmount ||
     typeof details.fullRefund !== 'boolean' ||
+    (details.endsSubscription !== undefined &&
+      typeof details.endsSubscription !== 'boolean') ||
     !details.reclaimedByGrant ||
     Object.values(details.reclaimedByGrant).some(
       (amount) => !Number.isSafeInteger(amount) || amount < 0
