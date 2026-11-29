@@ -2,6 +2,8 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+type Row = Record<string, any>;
+
 // 用内存数据库模拟事务回滚，运行真实积分逻辑；只替换外部支付 API 和数据库驱动。
 const fixtures = vi.hoisted(() => {
   type Row = Record<string, any>;
@@ -734,5 +736,214 @@ describe('通用退款事务与乱序', () => {
     ).rejects.toThrow('余额与流水不一致');
     expect(fixtures.state.creditTransaction[0].remainingAmount).toBe(800);
     expect(fixtures.state.creditTransaction).toHaveLength(2);
+  });
+});
+
+describe('支付状态更新与已付款账期', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-04-02T12:00:00Z'));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('Creem 激活通知没有成功付款时，不能把未付款记录变成已付款', async () => {
+    activeProvider.name = 'creem';
+    const record = seed();
+    Object.assign(record, {
+      paid: false,
+      invoiceId: null,
+      periodStart: null,
+      periodEnd: null,
+    });
+    const payload = JSON.stringify({
+      id: 'active-only',
+      eventType: 'subscription.active',
+      created_at: Date.now(),
+      object: { id: 'SUB1' },
+    });
+    await new CreemProvider().handleWebhookEvent(
+      payload,
+      createHmac('sha256', 'test-placeholder').update(payload).digest('hex')
+    );
+    expect(record.paid).toBe(false);
+    expect(record.periodEnd).toBeNull();
+    expect(fixtures.state.creditTransaction).toHaveLength(2);
+  });
+
+  it.each(
+    ['stripe', 'creem', 'paypal'].flatMap((provider) =>
+      ['month', 'year'].map((interval) => ({ provider, interval }))
+    )
+  )('$provider/$interval：先排期不续期、成功付款才续期、重复旧通知不延长', async ({
+    provider,
+    interval,
+  }) => {
+    activeProvider.name = provider;
+    const record = seed();
+    const priceId = interval === 'year' ? 'PROD_year' : 'PROD_month';
+    record.priceId = priceId;
+    record.interval = interval;
+    record.periodStart = new Date('2026-04-01T12:00:00Z');
+    record.periodEnd = new Date(
+      interval === 'year' ? '2027-04-01T12:00:00Z' : '2026-05-01T12:00:00Z'
+    );
+    const originalEnd = new Date(record.periodEnd);
+    const nextStart = originalEnd.toISOString();
+    const nextEnd =
+      interval === 'year'
+        ? '2028-04-01T12:00:00.000Z'
+        : '2026-06-01T12:00:00.000Z';
+    vi.setSystemTime(new Date(originalEnd.getTime() + 1000));
+    const subscription = remote.subscription as Row;
+    Object.assign(subscription, {
+      customer: 'CUSTOMER1',
+      metadata: { userId: 'USER1' },
+      latest_invoice: 'RECEIPT2',
+      lastTransactionId: 'RECEIPT2',
+      current_period_start: Date.parse(nextStart) / 1000,
+      current_period_end: Date.parse(nextEnd) / 1000,
+      currentPeriodStartDate: nextStart,
+      currentPeriodEndDate: nextEnd,
+      items: { data: [{ price: { id: priceId }, plan: { interval } }] },
+      product: {
+        id: priceId,
+        billingPeriod: interval === 'year' ? 'every-year' : 'every-month',
+      },
+      billing_info: {
+        last_payment: { time: nextStart },
+        next_billing_time: nextEnd,
+      },
+    });
+    const stripe = new StripeProvider();
+    const creem = new CreemProvider();
+    const paypal = new PaypalProvider();
+    const headers = new Headers(
+      Object.fromEntries(
+        [
+          'auth-algo',
+          'cert-url',
+          'transmission-id',
+          'transmission-sig',
+          'transmission-time',
+        ].map((name) => [`paypal-${name}`, 'test-placeholder'])
+      )
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = new URL(url).pathname;
+        const json = (value: unknown) =>
+          new Response(JSON.stringify(value), { status: 200 });
+        if (path.endsWith('/token')) return json({ access_token: 'TESTTOKEN' });
+        if (path.endsWith('/verify-webhook-signature'))
+          return json({ verification_status: 'SUCCESS' });
+        if (path.endsWith('/subscriptions/SUB1'))
+          return json({
+            id: 'SUB1',
+            plan_id: priceId,
+            status: 'ACTIVE',
+            subscriber: { payer_id: 'CUSTOMER1' },
+            billing_info: subscription.billing_info,
+          });
+        if (path.endsWith('/sale/RECEIPT2'))
+          return json({
+            id: 'RECEIPT2',
+            billing_agreement_id: 'SUB1',
+            state: 'completed',
+            create_time: nextStart,
+            amount: {
+              total: interval === 'year' ? '99.00' : '9.90',
+              currency: 'USD',
+            },
+          });
+        throw new Error(`未模拟的账期请求：${path}`);
+      })
+    );
+    const notify = async (success: boolean) => {
+      if (provider === 'stripe') {
+        await stripe.handleWebhookEvent(
+          JSON.stringify(
+            success
+              ? {
+                  type: 'invoice.paid',
+                  data: {
+                    object: {
+                      id: 'RECEIPT2',
+                      subscription: 'SUB1',
+                      paid: true,
+                      status: 'paid',
+                      period_start: Date.parse(nextStart) / 1000,
+                      period_end: Date.parse(nextEnd) / 1000,
+                      lines: {
+                        data: [
+                          {
+                            period: {
+                              start: Date.parse(nextStart) / 1000,
+                              end: Date.parse(nextEnd) / 1000,
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                }
+              : {
+                  type: 'customer.subscription.updated',
+                  data: { object: { id: 'SUB1' } },
+                }
+          ),
+          'valid'
+        );
+      } else if (provider === 'creem') {
+        const payload = JSON.stringify({
+          id: 'EVENT2',
+          eventType: success ? 'subscription.paid' : 'subscription.update',
+          created_at: Date.parse(nextStart),
+          object: subscription,
+        });
+        await creem.handleWebhookEvent(
+          payload,
+          createHmac('sha256', 'test-placeholder').update(payload).digest('hex')
+        );
+      } else {
+        await paypal.handleWebhookEvent(
+          JSON.stringify({
+            id: 'EVENT2',
+            event_type: success
+              ? 'PAYMENT.SALE.COMPLETED'
+              : 'BILLING.SUBSCRIPTION.UPDATED',
+            resource: success
+              ? { id: 'RECEIPT2', billing_agreement_id: 'SUB1' }
+              : { id: 'SUB1' },
+          }),
+          'valid',
+          headers
+        );
+      }
+    };
+    await notify(false);
+    expect(fixtures.state.payment[0].periodEnd).toEqual(originalEnd);
+    expect(
+      fixtures.state.creditTransaction.filter(
+        (row: Row) => row.type === 'SUBSCRIPTION_RENEWAL'
+      )
+    ).toHaveLength(1);
+    await notify(true);
+    await notify(true);
+    expect(fixtures.state.payment[0].periodEnd).toEqual(new Date(nextEnd));
+    expect(
+      fixtures.state.creditTransaction.filter(
+        (row: Row) => row.type === 'SUBSCRIPTION_RENEWAL'
+      )
+    ).toHaveLength(2);
+    subscription.current_period_start = Date.parse(nextEnd) / 1000;
+    subscription.current_period_end = Date.parse('2029-04-01T12:00:00Z') / 1000;
+    subscription.currentPeriodStartDate = nextEnd;
+    subscription.currentPeriodEndDate = '2029-04-01T12:00:00Z';
+    subscription.billing_info.next_billing_time = '2029-04-01T12:00:00Z';
+    await notify(false);
+    expect(fixtures.state.payment[0].periodEnd).toEqual(new Date(nextEnd));
+    await notify(true);
+    expect(fixtures.state.payment[0].periodEnd).toEqual(new Date(nextEnd));
   });
 });

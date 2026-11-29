@@ -22,6 +22,7 @@ import { findPlanByPlanId, findPriceInPlan } from '@/lib/price-plan';
 import { sendPaymentNotification } from '@/notification';
 import { desc, eq, sql } from 'drizzle-orm';
 import { Stripe } from 'stripe';
+import { getConfirmedSubscriptionPeriod } from '../confirmed-subscription-period';
 import {
   type CheckoutResult,
   type CreateCheckoutParams,
@@ -767,11 +768,13 @@ export class StripeProvider implements PaymentProvider {
       )
         throw new Error(`Stripe 订阅与站内用户不符：${subscriptionId}`);
 
-      const periodStart = this.getPeriodStart(subscription);
       const grantDate = new Date(
         (invoice.lines.data[0]?.period.start ?? invoice.period_start) * 1000
       );
-      const periodEnd = this.getPeriodEnd(subscription);
+      const periodStart = grantDate;
+      const periodEnd = new Date(
+        (invoice.lines.data[0]?.period.end ?? invoice.period_end) * 1000
+      );
       const trialStart = subscription.trial_start
         ? new Date(subscription.trial_start * 1000)
         : null;
@@ -809,8 +812,15 @@ export class StripeProvider implements PaymentProvider {
               status: this.mapSubscriptionStatusToPaymentStatus(
                 subscription.status
               ),
-              periodStart,
-              periodEnd,
+              ...getConfirmedSubscriptionPeriod(
+                current,
+                {
+                  id: invoice.id,
+                  paidAt: grantDate,
+                  interval: this.mapStripeIntervalToPlanInterval(subscription),
+                },
+                { periodStart, periodEnd }
+              ),
               cancelAtPeriodEnd:
                 subscription.cancel_at_period_end || current.cancelAtPeriodEnd,
               trialStart,
@@ -1048,9 +1058,6 @@ export class StripeProvider implements PaymentProvider {
       return;
     }
 
-    // get new period start and end
-    const newPeriodStart = this.getPeriodStart(stripeSubscription);
-    const newPeriodEnd = this.getPeriodEnd(stripeSubscription);
     const trialStart = stripeSubscription.trial_start
       ? new Date(stripeSubscription.trial_start * 1000)
       : undefined;
@@ -1065,8 +1072,13 @@ export class StripeProvider implements PaymentProvider {
       status: this.mapSubscriptionStatusToPaymentStatus(
         stripeSubscription.status
       ),
-      periodStart: newPeriodStart,
-      periodEnd: newPeriodEnd,
+      // 普通状态更新不能代替新账期的成功付款；试用仍按原试用日期处理。
+      ...(stripeSubscription.status === 'trialing'
+        ? {
+            periodStart: this.getPeriodStart(stripeSubscription),
+            periodEnd: this.getPeriodEnd(stripeSubscription),
+          }
+        : {}),
       cancelAtPeriodEnd: stripeSubscription.cancel_at_period_end,
       trialStart: trialStart,
       trialEnd: trialEnd,

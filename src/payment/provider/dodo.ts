@@ -23,6 +23,7 @@ import type { Subscription as DodoSubscription } from 'dodopayments/resources/su
 import { and, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { findAdminRefundRequest } from '../admin/refund-requests';
+import { getConfirmedSubscriptionPeriod } from '../confirmed-subscription-period';
 import {
   type CheckoutResult,
   type CreateCheckoutParams,
@@ -690,6 +691,28 @@ export class DodoProvider implements PaymentProvider {
     if (!status) throw new Error(`Dodo 状态不支持：${remoteStatus}`);
     if (trialEnd) status = 'trialing';
     if (latestRefunded) status = 'canceled';
+    const scheduledPeriod = subscription
+      ? {
+          periodStart: dodoDate(subscription.previous_billing_date, '账期开始'),
+          periodEnd: dodoDate(subscription.next_billing_date, '账期结束'),
+        }
+      : { periodStart: null, periodEnd: null };
+    const confirmedPeriod = subscription
+      ? trialEnd
+        ? scheduledPeriod
+        : getConfirmedSubscriptionPeriod(
+            record,
+            latest
+              ? {
+                  id: latest.payment_id,
+                  paidAt: dodoDate(latest.created_at, '已确认付款'),
+                  interval: findConfiguredPriceById(subscription.product_id)!
+                    .interval!,
+                }
+              : undefined,
+            scheduledPeriod
+          )
+      : scheduledPeriod;
     await tx
       .update(payment)
       .set({
@@ -705,12 +728,7 @@ export class DodoProvider implements PaymentProvider {
           !latestRefunded &&
           Boolean(latest || trialEnd) &&
           !['canceled', 'failed', 'incomplete'].includes(status),
-        periodStart: subscription
-          ? dodoDate(subscription.previous_billing_date, '账期开始')
-          : null,
-        periodEnd: subscription
-          ? dodoDate(subscription.next_billing_date, '账期结束')
-          : null,
+        ...confirmedPeriod,
         cancelAtPeriodEnd:
           !latestRefunded && Boolean(subscription?.cancel_at_next_billing_date),
         trialStart:

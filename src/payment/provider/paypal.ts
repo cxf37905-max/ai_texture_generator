@@ -15,8 +15,8 @@ import { getDb } from '@/db';
 import { payment } from '@/db/schema';
 import { findConfiguredPriceById, findPlanByPlanId } from '@/lib/price-plan';
 import { sendPaymentNotification } from '@/notification';
-import { addMonths } from 'date-fns';
 import { eq, sql } from 'drizzle-orm';
+import { getConfirmedSubscriptionPeriod } from '../confirmed-subscription-period';
 import {
   type CheckoutResult,
   type CreateCheckoutParams,
@@ -480,12 +480,7 @@ async function syncPaypalSubscription(
       status: retainPaidPeriod
         ? 'active'
         : (statusOverride ?? paymentStatus(subscription.status)),
-      periodStart: subscription.billing_info?.last_payment?.time
-        ? new Date(subscription.billing_info.last_payment.time)
-        : record.periodStart,
-      periodEnd: subscription.billing_info?.next_billing_time
-        ? new Date(subscription.billing_info.next_billing_time)
-        : record.periodEnd,
+      // 排期和状态通知不延长已付款账期，成功扣款由 sale 单独确认。
       updatedAt: new Date(),
     })
     .where(eq(payment.id, record.id));
@@ -556,19 +551,26 @@ async function settlePaypalSubscriptionSale(
     if (!current) throw new Error(`PayPal 入账时找不到付款：${record.id}`);
     // 旧账期的迟到回调只补积分，不覆盖已支付的新账期。
     if (current.periodStart && current.periodStart > grantDate) return;
-    const periodEnd = subscription.billing_info?.next_billing_time
-      ? new Date(subscription.billing_info.next_billing_time)
-      : (current.periodEnd ??
-        addMonths(grantDate, expected.interval === 'year' ? 12 : 1));
+    const confirmedPeriod = getConfirmedSubscriptionPeriod(
+      current,
+      { id: saleId, paidAt: grantDate, interval: expected.interval! },
+      {
+        periodStart: subscription.billing_info?.last_payment?.time
+          ? new Date(subscription.billing_info.last_payment.time)
+          : grantDate,
+        periodEnd: subscription.billing_info?.next_billing_time
+          ? new Date(subscription.billing_info.next_billing_time)
+          : null,
+      }
+    );
     await tx
       .update(payment)
       .set({
         customerId: subscription.subscriber?.payer_id ?? record.customerId,
         invoiceId: saleId,
-        status: periodEnd > new Date() ? 'active' : 'canceled',
+        status: confirmedPeriod.periodEnd! > new Date() ? 'active' : 'canceled',
         paid: true,
-        periodStart: grantDate,
-        periodEnd,
+        ...confirmedPeriod,
         cancelAtPeriodEnd:
           subscription.status === 'CANCELLED' || current.cancelAtPeriodEnd,
         webhookProcessedAt: new Date(),

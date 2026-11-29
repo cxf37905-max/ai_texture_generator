@@ -26,6 +26,7 @@ import {
 } from 'creem/models/components';
 import { desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { getConfirmedSubscriptionPeriod } from '../confirmed-subscription-period';
 import {
   type CheckoutResult,
   type CreateCheckoutParams,
@@ -645,10 +646,22 @@ export class CreemProvider implements PaymentProvider {
             status: 'active' as PaymentStatus,
             paid: true,
             invoiceId: receiptId,
-            periodStart: currentPeriodStart,
-            periodEnd: sub.currentPeriodEndDate
-              ? new Date(sub.currentPeriodEndDate)
-              : null,
+            ...getConfirmedSubscriptionPeriod(
+              current,
+              {
+                id: receiptId,
+                paidAt: currentPeriodStart ?? new Date(event.created_at),
+                interval: this.mapBillingPeriodToInterval(
+                  sub.product.billingPeriod
+                ),
+              },
+              {
+                periodStart: currentPeriodStart,
+                periodEnd: sub.currentPeriodEndDate
+                  ? new Date(sub.currentPeriodEndDate)
+                  : null,
+              }
+            ),
             // Clear trial fields on renewal
             trialStart: null,
             trialEnd: null,
@@ -927,13 +940,7 @@ export class CreemProvider implements PaymentProvider {
         .update(payment)
         .set({
           status: 'active' as PaymentStatus,
-          paid: true,
-          periodStart: sub.currentPeriodStartDate
-            ? new Date(sub.currentPeriodStartDate)
-            : null,
-          periodEnd: sub.currentPeriodEndDate
-            ? new Date(sub.currentPeriodEndDate)
-            : null,
+          // 付费状态和账期只由 checkout.completed 或 subscription.paid 确认。
           cancelAtPeriodEnd:
             sub.status === 'scheduled_cancel' || existing[0].cancelAtPeriodEnd,
           updatedAt: new Date(),
@@ -977,12 +984,6 @@ export class CreemProvider implements PaymentProvider {
       const updateSet: Record<string, unknown> = {
         updatedAt: new Date(),
       };
-      if (sub.currentPeriodStartDate) {
-        updateSet.periodStart = new Date(sub.currentPeriodStartDate);
-      }
-      if (sub.currentPeriodEndDate) {
-        updateSet.periodEnd = new Date(sub.currentPeriodEndDate);
-      }
       // Map subscription status to payment status
       if (sub.status === 'active' || sub.status === 'trialing') {
         updateSet.status = sub.status as PaymentStatus;

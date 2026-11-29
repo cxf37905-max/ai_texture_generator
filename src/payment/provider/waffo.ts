@@ -15,6 +15,7 @@ import { sendPaymentNotification } from '@/notification';
 import { WaffoPancake, verifyWebhook } from '@waffo/pancake-ts';
 import { and, eq, isNull, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { getConfirmedSubscriptionPeriod } from '../confirmed-subscription-period';
 import {
   type CheckoutResult,
   type CreateCheckoutParams,
@@ -641,16 +642,36 @@ export class WaffoProvider implements PaymentProvider {
       receipt &&
       !refunded &&
       ['completed', 'active', 'canceling', 'past_due'].includes(order.status);
+    const confirmedPeriod = subscription
+      ? getConfirmedSubscriptionPeriod(
+          record,
+          receipt
+            ? {
+                id: receipt.id,
+                paidAt: waffoDate(receipt.createdAt, '成功付款时间'),
+                interval: findConfiguredPriceById(record.priceId)!.interval!,
+              }
+            : undefined,
+          {
+            periodStart: order.currentPeriodStart
+              ? waffoDate(order.currentPeriodStart, '周期开始')
+              : null,
+            periodEnd: order.currentPeriodEnd
+              ? waffoDate(order.currentPeriodEnd, '周期结束')
+              : null,
+          }
+        )
+      : { periodStart: null, periodEnd: null };
     const eventDate = waffoDate(event.timestamp, '事件时间');
     if (event.eventType === 'subscription.payment_succeeded') {
-      // 付款事件只记收据。周期和权益由激活、续期、恢复等订阅事件处理。
+      // 成功扣款可确认账期；积分和订阅状态仍由激活、续期、恢复等事件处理。
       if (!event.data.paymentId || event.data.paymentStatus !== 'succeeded') {
         throw new Error(`Waffo 扣款事件缺少成功付款：${event.eventId}`);
       }
       if (receipt?.id === event.data.paymentId) {
         const changed = await db
           .update(payment)
-          .set({ invoiceId: receipt.id })
+          .set({ invoiceId: receipt.id, ...confirmedPeriod })
           .where(
             and(
               eq(payment.id, record.id),
@@ -694,7 +715,7 @@ export class WaffoProvider implements PaymentProvider {
           });
         }
       } else if (subscription) {
-        const grantDate = waffoDate(order.currentPeriodStart, '积分所属周期');
+        const grantDate = confirmedPeriod.periodStart!;
         await addSubscriptionCredits(
           record.userId,
           record.priceId,
@@ -755,14 +776,7 @@ export class WaffoProvider implements PaymentProvider {
         paid: Boolean(payable),
         subscriptionId: subscription ? order.id : null,
         invoiceId: receipt?.id ?? null,
-        periodStart:
-          subscription && order.currentPeriodStart
-            ? waffoDate(order.currentPeriodStart, '周期开始')
-            : null,
-        periodEnd:
-          subscription && order.currentPeriodEnd
-            ? waffoDate(order.currentPeriodEnd, '周期结束')
-            : null,
+        ...confirmedPeriod,
         cancelAtPeriodEnd: order.status === 'canceling',
         webhookProcessedAt: eventDate,
         updatedAt: new Date(),

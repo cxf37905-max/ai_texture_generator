@@ -1645,6 +1645,104 @@ describe('订阅到期后的访问与账单显示', () => {
   });
 });
 
+describe('Dodo 已付款账期不跟随未付款排期', () => {
+  it.each([
+    'month',
+    'year',
+  ] as const)('%s：旧收据配新排期、取消或撤销取消都不能续期，新付款确认后才续期', async (interval) => {
+    seed();
+    const receipt = paymentReceipt();
+    const subscription = subscriptionRecord();
+    const priceId = interval === 'year' ? 'PROD_year' : 'PROD_month';
+    Object.assign(fixtures.state.payment[0], { priceId, interval });
+    Object.assign(subscription, {
+      product_id: priceId,
+      payment_frequency_interval: interval === 'year' ? 'Year' : 'Month',
+      next_billing_date:
+        interval === 'year' ? '2027-04-01T12:00:00Z' : '2026-05-01T12:00:00Z',
+    });
+    receipt.metadata.priceId = priceId;
+    subscription.metadata.priceId = priceId;
+    const receipts = remote(receipt, subscription);
+    const provider = new DodoProvider();
+    await deliver(provider);
+    const paidEnd = fixtures.state.payment[0].periodEnd;
+    subscription.previous_billing_date = subscription.next_billing_date;
+    subscription.next_billing_date =
+      interval === 'year' ? '2028-04-01T12:00:00Z' : '2026-06-01T12:00:00Z';
+    vi.setSystemTime(
+      new Date(new Date(subscription.previous_billing_date).getTime() + 1000)
+    );
+    for (const canceled of [true, false]) {
+      subscription.cancel_at_next_billing_date = canceled;
+      for (const type of [
+        'subscription.updated',
+        'subscription.renewed',
+        'subscription.unpaused',
+      ]) {
+        await deliver(provider, event(type, { payment_id: undefined }));
+        expect(fixtures.state.payment[0].periodEnd).toEqual(paidEnd);
+        expect(fixtures.state.payment[0].cancelAtPeriodEnd).toBe(canceled);
+        expect(await checkPremiumAccess('user-1')).toBe(false);
+      }
+    }
+    expect(grants()).toHaveLength(1);
+    receipts.push({
+      ...structuredClone(receipt),
+      payment_id: 'pay_2',
+      created_at: subscription.previous_billing_date,
+    });
+    await deliver(
+      provider,
+      event('payment.succeeded', { payment_id: 'pay_2' })
+    );
+    await deliver(
+      provider,
+      event('subscription.renewed', { payment_id: 'pay_2' })
+    );
+    await deliver(
+      provider,
+      event('payment.succeeded', { payment_id: 'pay_2' })
+    );
+    expect(fixtures.state.payment[0].periodEnd).toEqual(
+      new Date(subscription.next_billing_date)
+    );
+    expect(await checkPremiumAccess('user-1')).toBe(true);
+    expect(grants()).toHaveLength(2);
+  });
+
+  it.each([
+    'month',
+    'year',
+  ] as const)('%s：首次付款回调迟到时，只确认该付款覆盖的账期', async (interval) => {
+    const record = seed();
+    const priceId = interval === 'year' ? 'PROD_year' : 'PROD_month';
+    Object.assign(record, { priceId, interval });
+    const receipt = paymentReceipt();
+    receipt.metadata.priceId = priceId;
+    const subscription = subscriptionRecord();
+    Object.assign(subscription, {
+      product_id: priceId,
+      payment_frequency_interval: interval === 'year' ? 'Year' : 'Month',
+      previous_billing_date:
+        interval === 'year' ? '2027-04-01T12:00:00Z' : '2026-05-01T12:00:00Z',
+      next_billing_date:
+        interval === 'year' ? '2028-04-01T12:00:00Z' : '2026-06-01T12:00:00Z',
+    });
+    subscription.metadata.priceId = priceId;
+    remote(receipt, subscription);
+    vi.setSystemTime(
+      new Date(new Date(subscription.previous_billing_date).getTime() + 1000)
+    );
+    await deliver(new DodoProvider());
+    expect(record.periodStart).toEqual(new Date(receipt.created_at));
+    expect(record.periodEnd).toEqual(
+      new Date(subscription.previous_billing_date)
+    );
+    expect(await checkPremiumAccess('user-1')).toBe(false);
+  });
+});
+
 describe('Dodo 工厂接口和结账', () => {
   it('选择测试环境，创建待付款记录并传递回跳同步标识', async () => {
     const provider = new DodoProvider();

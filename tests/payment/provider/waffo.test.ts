@@ -2,6 +2,8 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+type Row = Record<string, any>;
+
 // 用内存数据库模拟事务回滚，运行真实积分逻辑；只替换外部支付 API 和数据库驱动。
 const fixtures = vi.hoisted(() => {
   type Row = Record<string, any>;
@@ -461,6 +463,72 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+});
+
+describe('Waffo 已付款账期', () => {
+  it.each([
+    'month',
+    'year',
+  ] as const)('%s：排期提前推进不延长，付款通知先到和重复通知也不多延长', async (interval) => {
+    const record = seedPayment();
+    const order = remoteOrder();
+    if (interval === 'year') {
+      record.priceId = 'PROD_year';
+      record.interval = 'year';
+      order.subscriptionProduct.id = 'PROD_year';
+      order.currentPeriodEnd = '2027-04-01';
+    }
+    mockOrder(order);
+    const provider = new WaffoProvider();
+    await deliver(provider, webhook());
+    const firstEnd = fixtures.state.payment[0].periodEnd;
+    order.currentPeriodStart =
+      interval === 'year' ? '2027-04-01' : '2026-05-01';
+    order.currentPeriodEnd = interval === 'year' ? '2028-04-01' : '2026-06-01';
+    const timestamp = `${order.currentPeriodStart}T12:00:00Z`;
+    await deliver(provider, webhook('subscription.renewed', {}, timestamp));
+    expect(fixtures.state.payment[0].periodEnd).toEqual(firstEnd);
+    expect(
+      fixtures.state.creditTransaction.filter(
+        (row: Row) => row.type === 'SUBSCRIPTION_RENEWAL'
+      )
+    ).toHaveLength(1);
+    order.payments.push({
+      ...structuredClone(order.payments[0]),
+      id: 'PAY_2',
+      createdAt: timestamp,
+      periodNumber: 2,
+    });
+    await deliver(
+      provider,
+      webhook(
+        'subscription.payment_succeeded',
+        { paymentId: 'PAY_2', paymentStatus: 'succeeded' },
+        timestamp
+      )
+    );
+    for (const type of [
+      'subscription.renewed',
+      'subscription.renewed',
+      'subscription.uncanceled',
+    ]) {
+      await deliver(provider, webhook(type, {}, timestamp));
+      expect(fixtures.state.payment[0].periodEnd).toEqual(
+        new Date(order.currentPeriodEnd)
+      );
+    }
+    expect(
+      fixtures.state.creditTransaction.filter(
+        (row: Row) => row.type === 'SUBSCRIPTION_RENEWAL'
+      )
+    ).toHaveLength(2);
+    order.currentPeriodStart = order.currentPeriodEnd;
+    order.currentPeriodEnd = interval === 'year' ? '2029-04-01' : '2026-07-01';
+    await deliver(provider, webhook('subscription.renewed', {}, timestamp));
+    expect(fixtures.state.payment[0].periodEnd).toEqual(
+      new Date(order.currentPeriodStart)
+    );
+  });
 });
 
 describe('Waffo 结账与工厂接口', () => {
