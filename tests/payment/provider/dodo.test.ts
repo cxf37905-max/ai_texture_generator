@@ -338,6 +338,7 @@ import {
 import { POST } from '@/app/api/webhooks/dodo/route';
 import {
   addCredits,
+  addSubscriptionCredits,
   canAddCreditsByType,
   consumeCredits,
 } from '@/credits/credits';
@@ -596,6 +597,120 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+});
+
+describe('年付任务逐笔失败隔离', () => {
+  async function seedYearlyRecipients() {
+    const recipients = [1, 2, 3].map((number) => ({
+      userId: `user-${number}`,
+      priceId: 'PROD_year',
+      paymentId: `pay_${number}`,
+    }));
+    for (const recipient of recipients) {
+      Object.assign(seed(), {
+        ...recipient,
+        id: `sync-${recipient.userId}`,
+        invoiceId: recipient.paymentId,
+        paid: true,
+        status: 'active',
+        interval: 'year',
+        periodEnd: new Date('2027-04-01T12:00:00Z'),
+      });
+      await addSubscriptionCredits(
+        recipient.userId,
+        recipient.priceId,
+        new Date('2026-04-01T12:00:00Z'),
+        recipient.paymentId
+      );
+    }
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    return recipients;
+  }
+
+  function balances() {
+    return fixtures.state.userCredit.map((row) => row.currentCredits);
+  }
+
+  it.each([
+    ['缺失', null],
+    ['损坏', 'yearly:SUBSCRIPTION_RENEWAL:user-2:pay_2:无效日期:1'],
+  ])('首期记录%s时，只报告这一笔失败，其他付款正常发放且重跑不重复', async (_, key) => {
+    const recipients = await seedYearlyRecipients();
+    const firstGrant = grants().find((row) => row.userId === 'user-2')!;
+    firstGrant.idempotencyKey = key;
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(
+          batchAddYearlyUsersMonthlyCredits(recipients)
+        ).resolves.toEqual({ processedCount: 2, errorCount: 1 });
+        expect(balances()).toEqual([2000, 1000, 2000]);
+        expect(grants()).toHaveLength(5);
+      }
+      expect(errors).toHaveBeenCalledWith(
+        '年付积分发放失败：用户 user-2，付款 pay_2，套餐 PROD_year',
+        expect.objectContaining({
+          message: expect.stringContaining('首期购买日期'),
+        })
+      );
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('流水已插入但余额写入失败时，只回滚这一笔；修复重跑后只补这笔当期积分', async () => {
+    const recipients = await seedYearlyRecipients();
+    const originalUpdate = fixtures.db.update;
+    let failedAfterLedgerInsert = false;
+    const update = vi
+      .spyOn(fixtures.db, 'update')
+      .mockImplementation((table: any) => {
+        if (table !== fixtures.tables.userCredit) return originalUpdate(table);
+        return {
+          set: (patch: Row) => ({
+            where: (predicate: (row: Row) => boolean) => {
+              if (
+                fixtures.state.userCredit.some(
+                  (row) => row.userId === 'user-2' && predicate(row)
+                )
+              ) {
+                failedAfterLedgerInsert = grants().some(
+                  (row) =>
+                    row.paymentId === 'pay_2' &&
+                    row.idempotencyKey.endsWith(':2')
+                );
+                throw new Error('模拟年付余额写入失败');
+              }
+              return originalUpdate(table).set(patch).where(predicate);
+            },
+          }),
+        };
+      });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(
+        batchAddYearlyUsersMonthlyCredits(recipients)
+      ).resolves.toEqual({ processedCount: 2, errorCount: 1 });
+      expect(failedAfterLedgerInsert).toBe(true);
+      expect(balances()).toEqual([2000, 1000, 2000]);
+      expect(grants().filter((row) => row.paymentId === 'pay_2')).toHaveLength(
+        1
+      );
+      expect(grants()).toHaveLength(5);
+      expect(errors).toHaveBeenCalledWith(
+        '年付积分发放失败：用户 user-2，付款 pay_2，套餐 PROD_year',
+        expect.objectContaining({ message: '模拟年付余额写入失败' })
+      );
+    } finally {
+      update.mockRestore();
+      errors.mockRestore();
+    }
+    await expect(
+      batchAddYearlyUsersMonthlyCredits(recipients)
+    ).resolves.toEqual({ processedCount: 3, errorCount: 0 });
+    expect(balances()).toEqual([2000, 2000, 2000]);
+    expect(grants()).toHaveLength(6);
+  });
 });
 
 describe('Dodo 工厂接口和结账', () => {

@@ -243,8 +243,9 @@ export async function distributeCreditsToAllUsers() {
   for (let i = 0; i < yearlyUsers.length; i += batchSize) {
     const batch = yearlyUsers.slice(i, i + batchSize);
     try {
-      await batchAddYearlyUsersMonthlyCredits(batch);
-      processedCount += batch.length;
+      const result = await batchAddYearlyUsersMonthlyCredits(batch);
+      processedCount += result.processedCount;
+      errorCount += result.errorCount;
     } catch (error) {
       console.error(
         `batchAddYearlyUsersMonthlyCredits error for batch ${i / batchSize + 1}:`,
@@ -583,7 +584,8 @@ export async function batchAddLifetimeMonthlyCredits(
 export async function batchAddYearlyUsersMonthlyCredits(
   users: MonthlyCreditRecipient[]
 ) {
-  if (users.length === 0) return;
+  const result = { processedCount: 0, errorCount: 0 };
+  if (users.length === 0) return result;
   const db = await getDb();
   const now = new Date();
   const paymentIds = new Map(
@@ -597,67 +599,80 @@ export async function batchAddYearlyUsersMonthlyCredits(
   }
   for (const [priceId, userIds] of usersByPriceId) {
     const planCredits = findPlanByPriceId(priceId)?.credits;
-    if (!planCredits?.enable) continue;
+    const uniqueUserIds = [...new Set(userIds)].sort();
+    if (!planCredits?.enable) {
+      result.processedCount += uniqueUserIds.length;
+      continue;
+    }
     let grantedCount = 0;
-    await db.transaction(async (tx) => {
-      const uniqueUserIds = [...new Set(userIds)].sort();
-      for (const userId of uniqueUserIds) {
-        await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtextextended(${userId}, 0))`
-        );
-      }
-      for (const userId of uniqueUserIds) {
-        const paymentId = paymentIds.get(userId);
-        if (!paymentId)
-          throw new Error(`年付任务缺少成功付款编号：${userId}/${priceId}`);
-        if (!(await isLinkedPaymentActive(tx, userId, priceId, paymentId)))
-          continue;
-        const yearlyGrants = await tx
-          .select({ key: creditTransaction.idempotencyKey })
-          .from(creditTransaction)
-          .where(
-            and(
-              eq(creditTransaction.userId, userId),
-              eq(creditTransaction.paymentId, paymentId),
-              eq(
-                creditTransaction.type,
-                CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL
-              )
-            )
+    for (const userId of uniqueUserIds) {
+      const paymentId = paymentIds.get(userId);
+      try {
+        // 每笔发放独立提交，失败只撤回这一笔的流水和余额。
+        const granted = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtextextended(${userId}, 0))`
           );
-        const firstPeriod = yearlyGrants.find(
-          (grant) =>
-            grant.key?.startsWith('yearly:SUBSCRIPTION_RENEWAL:') &&
-            grant.key.endsWith(':1')
-        );
-        const purchasedAt = readYearlyCreditPurchaseDate(
-          firstPeriod?.key ?? null,
-          userId,
-          paymentId
-        );
-        const period = getCurrentYearlyCreditPeriod(purchasedAt, now);
-        // 这里只处理当前应发期；跨期漏发的补偿规则留待单独讨论。
-        if (!period || period.number === 1) continue;
-        const granted = await addCredits({
-          userId,
-          amount: planCredits.amount,
-          type: CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL,
-          description: `年付订阅第 ${period.number}/12 期积分：${planCredits.amount}，应发时间：${period.dueAt.toISOString()}`,
-          paymentId,
-          idempotencyKey: getYearlyCreditKey(
+          if (!paymentId)
+            throw new Error(`年付任务缺少成功付款编号：${userId}/${priceId}`);
+          if (!(await isLinkedPaymentActive(tx, userId, priceId, paymentId)))
+            return false;
+          const yearlyGrants = await tx
+            .select({ key: creditTransaction.idempotencyKey })
+            .from(creditTransaction)
+            .where(
+              and(
+                eq(creditTransaction.userId, userId),
+                eq(creditTransaction.paymentId, paymentId),
+                eq(
+                  creditTransaction.type,
+                  CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL
+                )
+              )
+            );
+          const firstPeriod = yearlyGrants.find(
+            (grant) =>
+              grant.key?.startsWith('yearly:SUBSCRIPTION_RENEWAL:') &&
+              grant.key.endsWith(':1')
+          );
+          const purchasedAt = readYearlyCreditPurchaseDate(
+            firstPeriod?.key ?? null,
             userId,
+            paymentId
+          );
+          const period = getCurrentYearlyCreditPeriod(purchasedAt, now);
+          // 这里只处理当前应发期；跨期漏发的补偿规则留待单独讨论。
+          if (!period || period.number === 1) return false;
+          return addCredits({
+            userId,
+            amount: planCredits.amount,
+            type: CREDIT_TRANSACTION_TYPE.SUBSCRIPTION_RENEWAL,
+            description: `年付订阅第 ${period.number}/12 期积分：${planCredits.amount}，应发时间：${period.dueAt.toISOString()}`,
             paymentId,
-            period.number,
-            purchasedAt
-          ),
-          expireDays: planCredits.expireDays,
-          transaction: tx,
+            idempotencyKey: getYearlyCreditKey(
+              userId,
+              paymentId,
+              period.number,
+              purchasedAt
+            ),
+            expireDays: planCredits.expireDays,
+            transaction: tx,
+          });
         });
+        result.processedCount++;
         if (granted) grantedCount++;
+      } catch (error) {
+        // 事务已回滚这一笔；明确记录失败，继续检查其他付款。
+        result.errorCount++;
+        console.error(
+          `年付积分发放失败：用户 ${userId}，付款 ${paymentId ?? '缺失'}，套餐 ${priceId}`,
+          error
+        );
       }
-    });
+    }
     console.log(`年付积分任务：套餐 ${priceId}，本次发放 ${grantedCount} 人`);
   }
+  return result;
 }
 
 /**
