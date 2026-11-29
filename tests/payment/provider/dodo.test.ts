@@ -7,21 +7,26 @@ const fixtures = vi.hoisted(() => {
   type Row = Record<string, any>;
   type Predicate = (row: Row) => boolean;
   const tables = Object.fromEntries(
-    ['payment', 'creditTransaction', 'userCredit', 'paymentRefundRequest'].map(
-      (name) => [
-        name,
-        new Proxy(
-          { name },
-          { get: (target, key) => (key === 'name' ? target.name : String(key)) }
-        ),
-      ]
-    )
+    [
+      'payment',
+      'creditTransaction',
+      'userCredit',
+      'paymentRefundRequest',
+      'user',
+    ].map((name) => [
+      name,
+      new Proxy(
+        { name },
+        { get: (target, key) => (key === 'name' ? target.name : String(key)) }
+      ),
+    ])
   );
   const state: Record<string, Row[]> = {
     payment: [],
     creditTransaction: [],
     userCredit: [],
     paymentRefundRequest: [],
+    user: [],
   };
   const evaluate = (expression: any, row: Row): any => {
     if (!expression || typeof expression !== 'object') return expression;
@@ -56,8 +61,22 @@ const fixtures = vi.hoisted(() => {
       let table: any;
       let predicate: Predicate = () => true;
       let count = Number.POSITIVE_INFINITY;
-      const result = () =>
-        state[table.name]
+      let joinedUsers = false;
+      let joinedPayments: Row[] | undefined;
+      let distinct = false;
+      const result = () => {
+        let rows = state[table.name];
+        if (joinedUsers)
+          rows = rows.flatMap((record) => {
+            const owner = state.user.find((user) => user.id === record.userId);
+            return owner ? [{ ...owner, ...record }] : [];
+          });
+        if (joinedPayments)
+          rows = rows.map((owner) => ({
+            ...joinedPayments?.find((record) => record.userId === owner.id),
+            ...owner,
+          }));
+        const selected = rows
           .filter(predicate)
           .slice(0, count)
           .map((row) =>
@@ -65,11 +84,19 @@ const fixtures = vi.hoisted(() => {
               ? Object.fromEntries(
                   Object.entries(projection).map(([key, field]) => [
                     key,
-                    row[field],
+                    field === 'row_number' ? 1 : row[field],
                   ])
                 )
               : { ...row }
           );
+        return distinct
+          ? [
+              ...new Map(
+                selected.map((row) => [JSON.stringify(row), row])
+              ).values(),
+            ]
+          : selected;
+      };
       const query: any = {
         from: (value: any) => {
           table = value;
@@ -80,6 +107,34 @@ const fixtures = vi.hoisted(() => {
           return query;
         },
         orderBy: () => query,
+        innerJoin: () => {
+          joinedUsers = true;
+          return query;
+        },
+        leftJoin: (subquery: { rows: Row[] }) => {
+          joinedPayments = subquery.rows;
+          return query;
+        },
+        as: () => {
+          const latestByUser = new Map<string, Row>();
+          for (const row of result().sort(
+            (first, second) =>
+              second.createdAt.getTime() - first.createdAt.getTime()
+          ))
+            if (!latestByUser.has(row.userId))
+              latestByUser.set(row.userId, row);
+          return new Proxy(
+            { rows: [...latestByUser.values()] },
+            {
+              get: (target, key) =>
+                key === 'rows' ? target.rows : String(key),
+            }
+          );
+        },
+        distinct: () => {
+          distinct = true;
+          return query;
+        },
         limit: (value: number) => {
           count = value;
           return query;
@@ -89,6 +144,7 @@ const fixtures = vi.hoisted(() => {
       };
       return query;
     },
+    selectDistinct: (projection?: Row) => db.select(projection).distinct(),
     insert: (table: any) => ({
       values: (row: Row | Row[]) => {
         let conflict: string | undefined;
@@ -273,6 +329,7 @@ vi.mock('drizzle-orm', () => ({
   sql: (strings: TemplateStringsArray, ...values: any[]) => ({
     strings: [...strings],
     values,
+    as: () => 'row_number',
   }),
 }));
 vi.mock('@/config/website', () => ({
@@ -341,8 +398,12 @@ import {
   addSubscriptionCredits,
   canAddCreditsByType,
   consumeCredits,
+  settlePaymentRefund,
 } from '@/credits/credits';
-import { batchAddYearlyUsersMonthlyCredits } from '@/credits/distribute';
+import {
+  batchAddYearlyUsersMonthlyCredits,
+  distributeCreditsToAllUsers,
+} from '@/credits/distribute';
 import { getYearlyCreditPeriods } from '@/credits/yearly-credit-periods';
 
 type Row = Record<string, any>;
@@ -710,6 +771,351 @@ describe('年付任务逐笔失败隔离', () => {
     ).resolves.toEqual({ processedCount: 3, errorCount: 0 });
     expect(balances()).toEqual([2000, 2000, 2000]);
     expect(grants()).toHaveLength(6);
+  });
+});
+
+describe('多笔订阅逐笔发放与防重', () => {
+  async function addPaidSubscription(
+    paymentId: string,
+    priceId: string,
+    purchasedAt = '2026-04-01T12:00:00Z',
+    userId = 'user-1'
+  ) {
+    vi.setSystemTime(new Date(purchasedAt));
+    if (!fixtures.state.user.some((owner) => owner.id === userId))
+      fixtures.state.user.push({ id: userId, banned: false });
+    const record = Object.assign(seed(), {
+      id: `sync-${paymentId}`,
+      userId,
+      priceId,
+      invoiceId: paymentId,
+      paid: true,
+      status: 'active',
+      createdAt: new Date(purchasedAt),
+      periodEnd: new Date('2027-04-01T12:00:00Z'),
+    });
+    await addSubscriptionCredits(
+      userId,
+      priceId,
+      new Date(purchasedAt),
+      paymentId
+    );
+    return record;
+  }
+
+  function configureCurrentPlans() {
+    for (const [id, amount, credits] of [
+      ['starter', 990, 200],
+      ['creator', 1990, 500],
+      ['studio', 3990, 1200],
+    ] as const) {
+      const prices = ['month', 'year'].map((interval) => ({
+        ...fixtures.prices[0],
+        priceId: `${id}_${interval}`,
+        interval,
+        amount: interval === 'month' ? amount : amount * 12,
+      }));
+      fixtures.prices.push(...prices);
+      fixtures.plans.push({
+        id,
+        prices,
+        isFree: false,
+        isLifetime: false,
+        credits: { enable: true, amount: credits, expireDays: 30 },
+      });
+    }
+  }
+
+  const priceIds = ['starter', 'creator', 'studio'].flatMap((plan) =>
+    ['month', 'year'].map((interval) => `${plan}_${interval}`)
+  );
+  const combinations = priceIds.flatMap((first) =>
+    priceIds.map((second) => [first, second])
+  );
+
+  it.each(
+    combinations
+  )('%s → %s：两笔付款分别发放，重复、并发和后续任务不串单', async (first, second) => {
+    configureCurrentPlans();
+    const purchases = [
+      {
+        userId: 'user-1',
+        paymentId: 'pay_first',
+        priceId: first,
+        date: '2026-04-01T12:00:00Z',
+      },
+      {
+        userId: 'user-1',
+        paymentId: 'pay_second',
+        priceId: second,
+        date: '2026-04-15T12:00:00Z',
+      },
+    ];
+    for (const purchase of purchases)
+      await addPaidSubscription(
+        purchase.paymentId,
+        purchase.priceId,
+        purchase.date
+      );
+    const expectedCredits = (priceId: string) =>
+      fixtures.plans.find((plan) =>
+        plan.prices.some((price: Row) => price.priceId === priceId)
+      )!.credits.amount;
+    expect(balance()).toBe(expectedCredits(first) + expectedCredits(second));
+    await Promise.all(
+      Array.from({ length: 20 }, (_, index) => {
+        const purchase = purchases[index % 2];
+        return addSubscriptionCredits(
+          purchase.userId,
+          purchase.priceId,
+          new Date(purchase.date),
+          purchase.paymentId
+        );
+      })
+    );
+    expect(grants()).toHaveLength(2);
+
+    vi.setSystemTime(new Date('2026-05-15T12:00:00Z'));
+    const yearly = purchases.filter((purchase) =>
+      purchase.priceId.endsWith('_year')
+    );
+    await distributeCreditsToAllUsers();
+    await distributeCreditsToAllUsers();
+    await Promise.all(
+      Array.from({ length: 10 }, () =>
+        batchAddYearlyUsersMonthlyCredits(yearly)
+      )
+    );
+    for (const purchase of purchases) {
+      const ledger = grants().filter(
+        (grant) => grant.paymentId === purchase.paymentId
+      );
+      expect(ledger).toHaveLength(purchase.priceId.endsWith('_year') ? 2 : 1);
+      expect(
+        ledger.every(
+          (grant) => grant.amount === expectedCredits(purchase.priceId)
+        )
+      ).toBe(true);
+      await addSubscriptionCredits(
+        purchase.userId,
+        purchase.priceId,
+        new Date(purchase.date),
+        purchase.paymentId
+      );
+    }
+    expect(grants()).toHaveLength(2 + yearly.length);
+    const beforeRenewal = balance();
+    let renewalCredits = 0;
+    for (const purchase of purchases.filter((purchase) =>
+      purchase.priceId.endsWith('_month')
+    )) {
+      await addSubscriptionCredits(
+        purchase.userId,
+        purchase.priceId,
+        new Date(),
+        `renewal_${purchase.paymentId}`
+      );
+      await addSubscriptionCredits(
+        purchase.userId,
+        purchase.priceId,
+        new Date(),
+        `renewal_${purchase.paymentId}`
+      );
+      renewalCredits += expectedCredits(purchase.priceId);
+    }
+    await distributeCreditsToAllUsers();
+    expect(balance()).toBe(beforeRenewal + renewalCredits);
+    expect(grants()).toHaveLength(4);
+    expect(new Set(grants().map((grant) => grant.idempotencyKey)).size).toBe(4);
+    expect(balance()).toBe(
+      grants().reduce((sum, grant) => sum + grant.remainingAmount, 0)
+    );
+  });
+
+  it('同套餐两笔年付按各自购买日进入下一期，不提前、不互相覆盖', async () => {
+    await addPaidSubscription('pay_first', 'PROD_year');
+    await addPaidSubscription(
+      'pay_second',
+      'PROD_year',
+      '2026-04-15T12:00:00Z'
+    );
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    await distributeCreditsToAllUsers();
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_first')
+    ).toHaveLength(2);
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_second')
+    ).toHaveLength(1);
+    vi.setSystemTime(new Date('2026-05-15T12:00:00Z'));
+    await distributeCreditsToAllUsers();
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_first')
+    ).toHaveLength(2);
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_second')
+    ).toHaveLength(2);
+  });
+
+  it('同一用户六种套餐同时持有，月付回调与三份年付任务分别防重', async () => {
+    configureCurrentPlans();
+    for (const priceId of priceIds)
+      await addPaidSubscription(`pay_${priceId}`, priceId);
+    expect(balance()).toBe((200 + 500 + 1200) * 2);
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    await expect(distributeCreditsToAllUsers()).resolves.toMatchObject({
+      usersCount: 1,
+      processedCount: 3,
+      errorCount: 0,
+    });
+    await distributeCreditsToAllUsers();
+    expect(balance()).toBe((200 + 500 + 1200) * 3);
+    expect(grants()).toHaveLength(9);
+  });
+
+  it('同一笔年付在输入中重复出现时只检查一次，其他付款仍分别发放', async () => {
+    await addPaidSubscription('pay_first', 'PROD_year');
+    await addPaidSubscription('pay_second', 'PROD_year');
+    const recipients = ['pay_first', 'pay_second'].map((paymentId) => ({
+      userId: 'user-1',
+      priceId: 'PROD_year',
+      paymentId,
+    }));
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    await expect(
+      batchAddYearlyUsersMonthlyCredits([...recipients, ...recipients])
+    ).resolves.toEqual({ processedCount: 2, errorCount: 0 });
+    expect(grants()).toHaveLength(4);
+    expect(balance()).toBe(4000);
+  });
+
+  it('同用户一笔年付缺少首期编号时，另一笔年付不受影响且失败如实统计', async () => {
+    await addPaidSubscription('pay_bad', 'PROD_year');
+    await addPaidSubscription('pay_good', 'PROD_year');
+    grants().find((grant) => grant.paymentId === 'pay_bad')!.idempotencyKey =
+      null;
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(distributeCreditsToAllUsers()).resolves.toMatchObject({
+        processedCount: 1,
+        errorCount: 1,
+      });
+      expect(
+        grants().filter((grant) => grant.paymentId === 'pay_bad')
+      ).toHaveLength(1);
+      expect(
+        grants().filter((grant) => grant.paymentId === 'pay_good')
+      ).toHaveLength(2);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('退款只停止原付款发放，另一笔年付和月付积分不被回收', async () => {
+    const refunded = await addPaidSubscription('pay_refund', 'PROD_year');
+    await addPaidSubscription('pay_keep', 'PROD_year');
+    await addPaidSubscription('pay_month', 'PROD_month');
+    await settlePaymentRefund({
+      provider: 'dodo',
+      refundId: 'ref_yearly',
+      record: refunded as Parameters<typeof settlePaymentRefund>[0]['record'],
+      paymentId: 'pay_refund',
+      originalAmount: 9900,
+      refundedAmount: 9900,
+      fullRefund: true,
+    });
+    expect(balance()).toBe(2000);
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    await distributeCreditsToAllUsers();
+    expect(balance()).toBe(3000);
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_refund')
+    ).toHaveLength(1);
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_keep')
+    ).toHaveLength(2);
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_month')
+    ).toHaveLength(1);
+  });
+
+  it.each(
+    priceIds
+  )('六种订阅同时存在时，全退 %s 不扣其他付款的积分', async (refundedPriceId) => {
+    configureCurrentPlans();
+    const records = new Map<string, Row>();
+    for (const priceId of priceIds)
+      records.set(
+        priceId,
+        await addPaidSubscription(`pay_${priceId}`, priceId)
+      );
+    const price = fixtures.prices.find(
+      (item) => item.priceId === refundedPriceId
+    )!;
+    const plan = fixtures.plans.find((item) =>
+      item.prices.some(
+        (itemPrice: Row) => itemPrice.priceId === refundedPriceId
+      )
+    )!;
+    const before = balance();
+    await settlePaymentRefund({
+      provider: 'dodo',
+      refundId: 'ref_selected',
+      record: records.get(refundedPriceId) as Parameters<
+        typeof settlePaymentRefund
+      >[0]['record'],
+      paymentId: `pay_${refundedPriceId}`,
+      originalAmount: price.amount,
+      refundedAmount: price.amount,
+      fullRefund: true,
+    });
+    expect(balance()).toBe(before - plan.credits.amount);
+    for (const grant of grants())
+      expect(grant.remainingAmount).toBe(
+        grant.paymentId === `pay_${refundedPriceId}` ? 0 : grant.amount
+      );
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    await distributeCreditsToAllUsers();
+    const yearlyCredits =
+      200 +
+      500 +
+      1200 -
+      (refundedPriceId.endsWith('_year') ? plan.credits.amount : 0);
+    expect(balance()).toBe(before - plan.credits.amount + yearlyCredits);
+    expect(
+      grants().filter((grant) => grant.paymentId === `pay_${refundedPriceId}`)
+    ).toHaveLength(1);
+    const after = balance();
+    await distributeCreditsToAllUsers();
+    expect(balance()).toBe(after);
+  });
+
+  it('封禁用户不纳入新增的年付逐笔查询', async () => {
+    await addPaidSubscription('pay_banned', 'PROD_year');
+    fixtures.state.user[0].banned = true;
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    await expect(distributeCreditsToAllUsers()).resolves.toMatchObject({
+      usersCount: 0,
+      processedCount: 0,
+      errorCount: 0,
+    });
+    expect(grants()).toHaveLength(1);
+  });
+
+  it('同一用户101笔年付跨过任务分批边界后仍逐笔防重', async () => {
+    for (let index = 0; index < 101; index++)
+      await addPaidSubscription(`pay_${index}`, 'PROD_year');
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(distributeCreditsToAllUsers()).resolves.toMatchObject({
+        usersCount: 1,
+        processedCount: 101,
+        errorCount: 0,
+      });
+      expect(grants()).toHaveLength(202);
+      expect(balance()).toBe(202000);
+    }
   });
 });
 

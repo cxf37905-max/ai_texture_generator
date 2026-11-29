@@ -69,6 +69,48 @@ async function isLinkedPaymentActive(
   return records.length > 0;
 }
 
+async function getYearlyCreditRecipients(): Promise<MonthlyCreditRecipient[]> {
+  const db = await getDb();
+  // 年付逐笔查询，避免用户后来购买月付或其他年付时挡住原付款。
+  const records = await db
+    .select({
+      userId: payment.userId,
+      priceId: payment.priceId,
+      paymentId: payment.invoiceId,
+    })
+    .from(payment)
+    .innerJoin(user, eq(user.id, payment.userId))
+    .where(
+      and(
+        eq(payment.paid, true),
+        or(
+          eq(payment.status, 'active'),
+          eq(payment.status, 'trialing'),
+          eq(payment.status, 'completed')
+        ),
+        or(
+          eq(payment.type, PaymentTypes.ONE_TIME),
+          eq(payment.cancelAtPeriodEnd, false),
+          isNull(payment.cancelAtPeriodEnd),
+          gt(payment.periodEnd, new Date())
+        ),
+        or(isNull(user.banned), eq(user.banned, false))
+      )
+    );
+  return records.flatMap((record) => {
+    const plan = findPlanByPriceId(record.priceId);
+    if (
+      !plan ||
+      plan.isFree ||
+      plan.isLifetime ||
+      !plan.credits?.enable ||
+      findConfiguredPriceById(record.priceId)?.interval !== PlanIntervals.YEAR
+    )
+      return [];
+    return [{ ...record, paymentId: record.paymentId ?? undefined }];
+  });
+}
+
 /**
  * Distribute credits to all users based on their plan type
  * This function is designed to be called by a cron job
@@ -149,7 +191,6 @@ export async function distributeCreditsToAllUsers() {
   // Separate users by their plan type for batch processing
   const freeUserIds: string[] = [];
   const lifetimeUsers: MonthlyCreditRecipient[] = [];
-  const yearlyUsers: MonthlyCreditRecipient[] = [];
 
   usersWithPayments.forEach((userRecord) => {
     // Check if user has valid payment (active subscription or completed lifetime payment)
@@ -161,7 +202,7 @@ export async function distributeCreditsToAllUsers() {
         userRecord.paymentStatus === 'trialing' ||
         userRecord.paymentStatus === 'completed')
     ) {
-      // 所有支付商的年付、终身月度积分均关联原付款，便于精确退款。
+      // 终身月度积分仍沿用原来的最新付款筛选。
       const paymentId = userRecord.paymentInvoiceId ?? undefined;
       // User has valid payment - check what type
       const pricePlan = findPlanByPriceId(userRecord.priceId);
@@ -171,17 +212,6 @@ export async function distributeCreditsToAllUsers() {
           priceId: userRecord.priceId,
           paymentId,
         });
-      } else if (!pricePlan?.isFree && pricePlan?.credits?.enable) {
-        // Check if this is a yearly subscription that needs monthly credits
-        const yearlyPrice = findConfiguredPriceById(userRecord.priceId);
-        if (yearlyPrice?.interval === PlanIntervals.YEAR) {
-          yearlyUsers.push({
-            userId: userRecord.userId,
-            priceId: userRecord.priceId,
-            paymentId,
-          });
-        }
-        // Monthly subscriptions are handled by Stripe webhooks automatically
       }
     } else {
       // User has no valid payment - add free monthly credits if enabled
@@ -189,6 +219,7 @@ export async function distributeCreditsToAllUsers() {
     }
   });
 
+  const yearlyUsers = await getYearlyCreditRecipients();
   console.log(
     `distribute credits, lifetime users: ${lifetimeUsers.length}, free users: ${freeUserIds.length}, yearly users: ${yearlyUsers.length}`
   );
@@ -588,25 +619,27 @@ export async function batchAddYearlyUsersMonthlyCredits(
   if (users.length === 0) return result;
   const db = await getDb();
   const now = new Date();
-  const paymentIds = new Map(
-    users.map((recipient) => [recipient.userId, recipient.paymentId])
-  );
-  const usersByPriceId = new Map<string, string[]>();
-  for (const { userId, priceId } of users) {
-    const groupedUsers = usersByPriceId.get(priceId) ?? [];
-    groupedUsers.push(userId);
-    usersByPriceId.set(priceId, groupedUsers);
+  const recipientsByPriceId = new Map<string, MonthlyCreditRecipient[]>();
+  for (const recipient of users) {
+    const recipients = recipientsByPriceId.get(recipient.priceId) ?? [];
+    recipients.push(recipient);
+    recipientsByPriceId.set(recipient.priceId, recipients);
   }
-  for (const [priceId, userIds] of usersByPriceId) {
+  for (const [priceId, recipients] of recipientsByPriceId) {
     const planCredits = findPlanByPriceId(priceId)?.credits;
-    const uniqueUserIds = [...new Set(userIds)].sort();
+    // 只合并同一用户的同一笔付款，不合并该用户的其他付款。
+    const uniqueRecipients = new Map(
+      recipients.map((recipient) => [
+        JSON.stringify([recipient.userId, recipient.paymentId]),
+        recipient,
+      ])
+    );
     if (!planCredits?.enable) {
-      result.processedCount += uniqueUserIds.length;
+      result.processedCount += uniqueRecipients.size;
       continue;
     }
     let grantedCount = 0;
-    for (const userId of uniqueUserIds) {
-      const paymentId = paymentIds.get(userId);
+    for (const { userId, paymentId } of uniqueRecipients.values()) {
       try {
         // 每笔发放独立提交，失败只撤回这一笔的流水和余额。
         const granted = await db.transaction(async (tx) => {
@@ -670,7 +703,7 @@ export async function batchAddYearlyUsersMonthlyCredits(
         );
       }
     }
-    console.log(`年付积分任务：套餐 ${priceId}，本次发放 ${grantedCount} 人`);
+    console.log(`年付积分任务：套餐 ${priceId}，本次发放 ${grantedCount} 笔`);
   }
   return result;
 }
