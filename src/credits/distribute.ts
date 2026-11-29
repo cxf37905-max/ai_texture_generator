@@ -59,8 +59,6 @@ async function isLinkedPaymentActive(
         or(eq(payment.status, 'active'), eq(payment.status, 'completed')),
         or(
           eq(payment.type, PaymentTypes.ONE_TIME),
-          eq(payment.cancelAtPeriodEnd, false),
-          isNull(payment.cancelAtPeriodEnd),
           gt(payment.periodEnd, new Date())
         )
       )
@@ -90,8 +88,6 @@ async function getYearlyCreditRecipients(): Promise<MonthlyCreditRecipient[]> {
         ),
         or(
           eq(payment.type, PaymentTypes.ONE_TIME),
-          eq(payment.cancelAtPeriodEnd, false),
-          isNull(payment.cancelAtPeriodEnd),
           gt(payment.periodEnd, new Date())
         ),
         or(isNull(user.banned), eq(user.banned, false))
@@ -153,8 +149,6 @@ export async function distributeCreditsToAllUsers() {
         ),
         or(
           eq(payment.type, PaymentTypes.ONE_TIME),
-          eq(payment.cancelAtPeriodEnd, false),
-          isNull(payment.cancelAtPeriodEnd),
           gt(payment.periodEnd, new Date())
         )
       )

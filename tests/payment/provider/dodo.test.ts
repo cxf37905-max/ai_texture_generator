@@ -300,6 +300,11 @@ const fixtures = vi.hoisted(() => {
 
 vi.mock('@/db/schema', () => fixtures.tables);
 vi.mock('@/db', () => ({ getDb: async () => fixtures.db }));
+vi.mock('@/lib/safe-action', () => ({
+  userActionClient: {
+    inputSchema: () => ({ action: (callback: unknown) => callback }),
+  },
+}));
 vi.mock('drizzle-orm', () => ({
   eq: (field: string, value: any) => (row: any) => row[field] === value,
   and:
@@ -326,6 +331,7 @@ vi.mock('drizzle-orm', () => ({
   lt: (field: string, value: any) => (row: any) => row[field] < value,
   not: (condition: any) => (row: any) => !condition(row),
   asc: vi.fn(),
+  desc: vi.fn(),
   sql: (strings: TemplateStringsArray, ...values: any[]) => ({
     strings: [...strings],
     values,
@@ -405,6 +411,8 @@ import {
   distributeCreditsToAllUsers,
 } from '@/credits/distribute';
 import { getYearlyCreditPeriods } from '@/credits/yearly-credit-periods';
+import { getCurrentPlanAction } from '@/actions/get-current-plan';
+import { checkPremiumAccess } from '@/lib/premium-access';
 
 type Row = Record<string, any>;
 
@@ -1103,6 +1111,89 @@ describe('多笔订阅逐笔发放与防重', () => {
     expect(grants()).toHaveLength(1);
   });
 
+  it.each([
+    false,
+    true,
+    null,
+  ])('cancelAtPeriodEnd=%s 时，年付在账期结束前有效，到点停止，不修改付款历史', async (cancelAtPeriodEnd) => {
+    const record = await addPaidSubscription('pay_ends', 'PROD_year');
+    const end = new Date('2026-05-01T12:00:00Z');
+    Object.assign(record, { cancelAtPeriodEnd, periodEnd: end });
+    const recipients = [
+      { userId: 'user-1', priceId: 'PROD_year', paymentId: 'pay_ends' },
+    ];
+    vi.setSystemTime(new Date(end.getTime() - 1));
+    await distributeCreditsToAllUsers();
+    expect(grants()).toHaveLength(1);
+    vi.setSystemTime(end);
+    await batchAddYearlyUsersMonthlyCredits(recipients);
+    await distributeCreditsToAllUsers();
+    expect(grants()).toHaveLength(1);
+    vi.setSystemTime(new Date(end.getTime() + 1));
+    await batchAddYearlyUsersMonthlyCredits(recipients);
+    expect(grants()).toHaveLength(1);
+    expect(record).toMatchObject({
+      paid: true,
+      status: 'active',
+      cancelAtPeriodEnd,
+    });
+  });
+
+  it('结束日期缺失的年付不进入发放，另一笔有效年付仍正常发放', async () => {
+    const missing = await addPaidSubscription('pay_missing_end', 'PROD_year');
+    Object.assign(missing, { periodEnd: null });
+    await addPaidSubscription('pay_valid', 'PROD_year');
+    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'));
+    const recipients = ['pay_missing_end', 'pay_valid'].map((paymentId) => ({
+      userId: 'user-1',
+      priceId: 'PROD_year',
+      paymentId,
+    }));
+    await batchAddYearlyUsersMonthlyCredits(recipients);
+    await distributeCreditsToAllUsers();
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_missing_end')
+    ).toHaveLength(1);
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_valid')
+    ).toHaveLength(2);
+  });
+
+  it('年付到期且失败通知未收到时不多发，新的成功付款才开启下一年', async () => {
+    await addPaidSubscription('pay_old_year', 'PROD_year');
+    vi.setSystemTime(new Date('2027-04-01T12:00:00Z'));
+    await distributeCreditsToAllUsers();
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_old_year')
+    ).toHaveLength(1);
+    expect(fixtures.state.payment[0]).toMatchObject({
+      paid: true,
+      status: 'active',
+      cancelAtPeriodEnd: false,
+    });
+    const renewed = await addPaidSubscription(
+      'pay_new_year',
+      'PROD_year',
+      '2027-04-03T12:00:00Z'
+    );
+    renewed.periodEnd = new Date('2028-04-03T12:00:00Z');
+    await addSubscriptionCredits(
+      'user-1',
+      'PROD_year',
+      new Date('2027-04-03T12:00:00Z'),
+      'pay_new_year'
+    );
+    vi.setSystemTime(new Date('2027-05-03T12:00:00Z'));
+    await distributeCreditsToAllUsers();
+    await distributeCreditsToAllUsers();
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_old_year')
+    ).toHaveLength(1);
+    expect(
+      grants().filter((grant) => grant.paymentId === 'pay_new_year')
+    ).toHaveLength(2);
+  });
+
   it('同一用户101笔年付跨过任务分批边界后仍逐笔防重', async () => {
     for (let index = 0; index < 101; index++)
       await addPaidSubscription(`pay_${index}`, 'PROD_year');
@@ -1116,6 +1207,138 @@ describe('多笔订阅逐笔发放与防重', () => {
       expect(grants()).toHaveLength(202);
       expect(balance()).toBe(202000);
     }
+  });
+});
+
+describe('订阅到期后的访问与账单显示', () => {
+  const readCurrentPlan = getCurrentPlanAction as unknown as (input: {
+    ctx: { user: { id: string } };
+  }) => Promise<{
+    success: boolean;
+    data: {
+      currentPlan: { id: string } | null;
+      subscription: { id: string } | null;
+    };
+  }>;
+  const now = new Date('2026-05-01T12:00:00Z');
+
+  beforeEach(() => {
+    vi.setSystemTime(now);
+    fixtures.plans.push({
+      id: 'free',
+      prices: [],
+      isFree: true,
+      isLifetime: false,
+    });
+  });
+
+  const cases = ['month', 'year'].flatMap((interval) =>
+    ['active', 'trialing'].flatMap((status) =>
+      [false, true, null].flatMap((cancelAtPeriodEnd) =>
+        [-1, 0, 1].map((offset) => ({
+          interval,
+          status,
+          cancelAtPeriodEnd,
+          offset,
+        }))
+      )
+    )
+  );
+
+  it.each(
+    cases
+  )('$interval/$status/取消=$cancelAtPeriodEnd/结束偏移=$offset：访问与账单按同一时间边界判断', async ({
+    interval,
+    status,
+    cancelAtPeriodEnd,
+    offset,
+  }) => {
+    const record = Object.assign(seed(), {
+      paid: true,
+      priceId: interval === 'year' ? 'PROD_year' : 'PROD_month',
+      status,
+      cancelAtPeriodEnd,
+      periodEnd: new Date(now.getTime() + offset),
+    });
+    await addCredits({
+      userId: 'user-1',
+      amount: 80,
+      type: 'REGISTER_GIFT',
+      description: '尚未过期的原有积分',
+      idempotencyKey: 'existing-balance',
+      expireDays: 30,
+    });
+    expect(await checkPremiumAccess('user-1')).toBe(offset > 0);
+    const plan = await readCurrentPlan({ ctx: { user: { id: 'user-1' } } });
+    expect(plan.success).toBe(true);
+    expect(plan.data.currentPlan?.id).toBe(offset > 0 ? 'pro' : 'free');
+    expect(plan.data.subscription?.id ?? null).toBe(
+      offset > 0 ? record.id : null
+    );
+    expect(balance()).toBe(80);
+    expect(record).toMatchObject({ paid: true, status, cancelAtPeriodEnd });
+  });
+
+  it.each([
+    false,
+    true,
+    null,
+  ])('结束日期缺失、取消=%s 时不能当作有效订阅', async (cancelAtPeriodEnd) => {
+    Object.assign(seed(), {
+      paid: true,
+      status: 'active',
+      cancelAtPeriodEnd,
+      periodEnd: null,
+    });
+    expect(await checkPremiumAccess('user-1')).toBe(false);
+    const result = await readCurrentPlan({ ctx: { user: { id: 'user-1' } } });
+    expect(result.data.currentPlan?.id).toBe('free');
+  });
+
+  it('新订阅已经到期，不能挡住同用户另一笔仍有效的订阅', async () => {
+    Object.assign(seed(), {
+      id: 'expired-newer',
+      paid: true,
+      status: 'active',
+      periodEnd: now,
+    });
+    Object.assign(seed(), {
+      id: 'valid-older',
+      paid: true,
+      status: 'active',
+      periodEnd: new Date('2026-06-01T12:00:00Z'),
+    });
+    expect(await checkPremiumAccess('user-1')).toBe(true);
+    const result = await readCurrentPlan({ ctx: { user: { id: 'user-1' } } });
+    expect(result.data.subscription?.id).toBe('valid-older');
+  });
+
+  it('终身套餐没有账期结束时间，仍保留原有终身访问', async () => {
+    Object.assign(seed('lifetime'), {
+      paid: true,
+      status: 'completed',
+      periodEnd: null,
+    });
+    expect(await checkPremiumAccess('user-1')).toBe(true);
+    const result = await readCurrentPlan({ ctx: { user: { id: 'user-1' } } });
+    expect(result.data.currentPlan?.id).toBe('lifetime');
+  });
+
+  it('未来账期也不能让未付款或已失败的订阅获得访问', async () => {
+    for (const [paid, status] of [
+      [false, 'active'],
+      [true, 'failed'],
+      [true, 'past_due'],
+      [true, 'canceled'],
+    ] as const)
+      Object.assign(seed(), {
+        paid,
+        status,
+        periodEnd: new Date('2026-06-01T12:00:00Z'),
+      });
+    expect(await checkPremiumAccess('user-1')).toBe(false);
+    const result = await readCurrentPlan({ ctx: { user: { id: 'user-1' } } });
+    expect(result.data.currentPlan?.id).toBe('free');
   });
 });
 

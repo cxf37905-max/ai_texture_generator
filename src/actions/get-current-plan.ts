@@ -12,7 +12,7 @@ import {
   type PricePlan,
   type Subscription,
 } from '@/payment/types';
-import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, gt, or } from 'drizzle-orm';
 import { z } from 'zod';
 
 const schema = z.object({
@@ -69,11 +69,8 @@ export const getCurrentPlanAction = userActionClient
               // Check for active or trialing subscriptions
               and(
                 eq(payment.type, PaymentTypes.SUBSCRIPTION),
-                or(
-                  eq(payment.cancelAtPeriodEnd, false),
-                  isNull(payment.cancelAtPeriodEnd),
-                  gt(payment.periodEnd, new Date())
-                ),
+                // 与实际访问检查一致，自动续费不代表账期无限有效。
+                gt(payment.periodEnd, new Date()),
                 or(eq(payment.status, 'active'), eq(payment.status, 'trialing'))
               )
             )

@@ -10,6 +10,8 @@ const outerUserId = sql`${user}.${sql.identifier('id')}`;
 export const userSubscriptionStatus = sql<string>`coalesce((
   select case
     when ${payment.status} in ('active', 'trialing')
+      and ${payment.periodEnd} is null then 'incomplete'
+    when ${payment.status} in ('active', 'trialing')
       and ${payment.periodEnd} <= current_timestamp then 'expired'
     when ${payment.status} in ('active', 'trialing')
       and ${payment.cancelAtPeriodEnd} = true then 'canceling'
@@ -19,7 +21,8 @@ export const userSubscriptionStatus = sql<string>`coalesce((
   where ${payment.userId} = ${outerUserId} and ${payment.type} = 'subscription'
   order by
     (${payment.paid} and ${payment.status} in ('active', 'trialing')
-      and (${payment.periodEnd} is null or ${payment.periodEnd} > current_timestamp)) desc,
+      and ${payment.periodEnd} is not null
+      and ${payment.periodEnd} > current_timestamp) desc,
     (${payment.status} not in ('incomplete', 'incomplete_expired', 'failed', 'processing')) desc,
     ${payment.paid} desc, ${payment.createdAt} desc, ${payment.id} desc
   limit 1
