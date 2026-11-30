@@ -10,6 +10,8 @@ export interface AdminOrder {
   fullRefundAmount: number;
   partialRefundAmount: number;
   grantedCredits: number;
+  purchasedCredits: number;
+  consumedCredits: number;
   remainingCredits: number;
   usedOrExpiredCredits: number;
   reclaimedCredits: number;

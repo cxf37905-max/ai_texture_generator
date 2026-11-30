@@ -19,7 +19,7 @@ export function UsersPageClient() {
   const t = useTranslations('Dashboard.admin.users');
 
   const sortableColumnIds = useMemo<Array<Extract<keyof User, string>>>(
-    () => ['name', 'email', 'role', 'createdAt', 'availableCredits'],
+    () => ['name', 'email', 'role', 'createdAt'],
     []
   );
 

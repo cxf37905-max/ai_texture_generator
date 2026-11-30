@@ -20,15 +20,18 @@ interface UserOrderCellProps {
   userId: string;
   paymentId?: string;
   onSelectPayment: (paymentId: string) => void;
-  availableCredits: number;
-  column: 'payment' | 'credits' | 'refund';
+  column:
+    | 'payment'
+    | 'purchasedCredits'
+    | 'consumedCredits'
+    | 'refundableAmount'
+    | 'refund';
 }
 
 export function UserOrderCell({
   userId,
   paymentId,
   onSelectPayment,
-  availableCredits,
   column,
 }: UserOrderCellProps) {
   const t = useTranslations('Dashboard.admin.users.billing');
@@ -49,20 +52,6 @@ export function UserOrderCell({
     );
   };
 
-  if (column === 'credits') {
-    return (
-      <div className="space-y-1 tabular-nums">
-        <div>{availableCredits}</div>
-        {order &&
-          !order.error &&
-          availableCredits !== order.remainingCredits && (
-            <div className="text-xs text-muted-foreground">
-              {t('orderCredits', { count: order.remainingCredits })}
-            </div>
-          )}
-      </div>
-    );
-  }
   if (query.isPending) return <Skeleton className="h-7 w-28" />;
   if (query.error)
     return (
@@ -88,6 +77,26 @@ export function UserOrderCell({
       </span>
     );
 
+  if (
+    column === 'purchasedCredits' ||
+    column === 'consumedCredits' ||
+    column === 'refundableAmount'
+  ) {
+    if (order.error) return <span className="text-muted-foreground">—</span>;
+    return (
+      <div
+        className="tabular-nums"
+        title={column === 'refundableAmount' ? orderT('formula') : undefined}
+      >
+        {column === 'refundableAmount'
+          ? money(order.partialRefundAmount, order.currency)
+          : column === 'purchasedCredits'
+            ? order.purchasedCredits
+            : order.consumedCredits}
+      </div>
+    );
+  }
+
   if (column === 'payment') {
     const label = (item: typeof order) =>
       `${money(item.amount, item.currency)} · ${new Intl.DateTimeFormat(locale, { dateStyle: 'short' }).format(new Date(item.createdAt))}`;
@@ -100,7 +109,7 @@ export function UserOrderCell({
               aria-label={t('selectPayment')}
               className="w-full min-w-36 max-w-52"
             >
-              <SelectValue />
+              <SelectValue>{label(order)}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {orders.map((item) => (

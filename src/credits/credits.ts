@@ -541,6 +541,7 @@ export async function addCredits({
         type,
         amount,
         remainingAmount: amount,
+        consumedAmount: 0,
         description,
         paymentId,
         idempotencyKey,
@@ -717,6 +718,7 @@ export async function consumeCredits({
         .update(creditTransaction)
         .set({
           remainingAmount: remainingAmount - deductFromThis,
+          consumedAmount: (transaction.consumedAmount ?? 0) + deductFromThis,
           updatedAt: now,
         })
         .where(eq(creditTransaction.id, transaction.id));

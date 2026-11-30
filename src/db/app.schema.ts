@@ -56,6 +56,7 @@ export const creditTransaction = pgTable("credit_transaction", {
 	description: text("description"),
 	amount: integer("amount").notNull(),
 	remainingAmount: integer("remaining_amount"),
+	consumedAmount: integer('consumed_amount').notNull().default(0),
 	paymentId: text("payment_id"), // field name is paymentId, but actually it's invoiceId
 	idempotencyKey: text("idempotency_key"),
 	expirationDate: timestamp("expiration_date"),

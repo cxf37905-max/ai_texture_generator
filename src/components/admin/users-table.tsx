@@ -304,7 +304,6 @@ export function UsersTable({
           <UserOrderCell
             column="payment"
             userId={row.original.id}
-            availableCredits={row.original.availableCredits}
             paymentId={selectedPayments[row.original.id]}
             onSelectPayment={(paymentId) =>
               setSelectedPayments((current) => ({
@@ -316,31 +315,34 @@ export function UsersTable({
         ),
         meta: { label: t('columns.payment') },
       },
-      {
-        id: 'availableCredits',
-        accessorKey: 'availableCredits',
-        header: ({ column }) => (
-          <DataTableColumnHeader
-            column={column}
-            label={t('columns.availableCredits')}
-          />
-        ),
-        cell: ({ row }) => (
-          <UserOrderCell
-            column="credits"
-            userId={row.original.id}
-            availableCredits={row.original.availableCredits}
-            paymentId={selectedPayments[row.original.id]}
-            onSelectPayment={(paymentId) =>
-              setSelectedPayments((current) => ({
-                ...current,
-                [row.original.id]: paymentId,
-              }))
-            }
-          />
-        ),
-        meta: { label: t('columns.availableCredits') },
-      },
+      ...(
+        ['purchasedCredits', 'consumedCredits', 'refundableAmount'] as const
+      ).map(
+        (columnId): ColumnDef<User> => ({
+          id: columnId,
+          enableSorting: false,
+          header: ({ column }) => (
+            <DataTableColumnHeader
+              column={column}
+              label={t(`columns.${columnId}`)}
+            />
+          ),
+          cell: ({ row }) => (
+            <UserOrderCell
+              column={columnId}
+              userId={row.original.id}
+              paymentId={selectedPayments[row.original.id]}
+              onSelectPayment={(paymentId) =>
+                setSelectedPayments((current) => ({
+                  ...current,
+                  [row.original.id]: paymentId,
+                }))
+              }
+            />
+          ),
+          meta: { label: t(`columns.${columnId}`) },
+        })
+      ),
       {
         id: 'refund',
         enableSorting: false,
@@ -351,7 +353,6 @@ export function UsersTable({
           <UserOrderCell
             column="refund"
             userId={row.original.id}
-            availableCredits={row.original.availableCredits}
             paymentId={selectedPayments[row.original.id]}
             onSelectPayment={(paymentId) =>
               setSelectedPayments((current) => ({

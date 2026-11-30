@@ -40,13 +40,26 @@ const fixtures = vi.hoisted(() => {
       return query;
     },
   };
-  return { tables, rows, list, retrieve, lineItems, db };
+  return {
+    tables,
+    rows,
+    list,
+    retrieve,
+    lineItems,
+    db,
+    interval: 'month',
+    periodCredits: 200,
+  };
 });
 vi.mock('server-only', () => ({}));
 vi.mock('@/db', () => ({ getDb: async () => fixtures.db }));
 vi.mock('@/db/schema', () => fixtures.tables);
 vi.mock('@/config/website', () => ({
   findPaymentPriceKey: () => ({ provider: 'dodo' }),
+}));
+vi.mock('@/lib/price-plan', () => ({
+  findConfiguredPriceById: () => ({ interval: fixtures.interval }),
+  findPlanByPriceId: () => ({ credits: { amount: fixtures.periodCredits } }),
 }));
 vi.mock('dodopayments', () => ({
   default: class {
@@ -66,6 +79,8 @@ import {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  fixtures.interval = 'month';
+  fixtures.periodCredits = 200;
   vi.stubEnv('DODO_PAYMENTS_API_KEY', '仅用于测试');
   vi.stubEnv('DODO_DEBUG', 'true');
   for (const name of Object.keys(fixtures.rows)) fixtures.rows[name] = [];
@@ -83,6 +98,7 @@ beforeEach(() => {
     paymentId: 'pay-1',
     amount: 200,
     remainingAmount: 100,
+    consumedAmount: 100,
     expirationDate: null,
     description: null,
   });
@@ -148,6 +164,8 @@ describe('Dodo 后台订单读取', () => {
       remainingCredits: 100,
       usedOrExpiredCredits: 100,
       partialRefundAmount: 495,
+      purchasedCredits: 200,
+      consumedCredits: 100,
       fullRefundAmount: 990,
       error: null,
     });
@@ -183,5 +201,56 @@ describe('Dodo 后台订单读取', () => {
     await expect(
       readDodoOrder(createAdminDodoClient(), 'pay-1', fixtures.db as never)
     ).rejects.toThrow('未匹配');
+  });
+
+  it('过期清理后的零余额不会被当成真实消耗，后台仍显示全额可退', async () => {
+    Object.assign(fixtures.rows.creditTransaction[0], {
+      consumedAmount: 0,
+      remainingAmount: 0,
+      expirationDate: new Date('2020-01-01'),
+    });
+    const page = await listAdminOrders({ pageIndex: 0 });
+    expect(page.orders[0]).toMatchObject({
+      remainingCredits: 0,
+      partialRefundAmount: 990,
+      error: null,
+    });
+  });
+
+  it('年付显示和服务端复核使用同一金额，未发的11期不视为消耗', async () => {
+    fixtures.interval = 'year';
+    fixtures.periodCredits = 999;
+    Object.assign(fixtures.rows.creditTransaction[0], {
+      amount: 100,
+      consumedAmount: 10,
+      remainingAmount: 90,
+      idempotencyKey: 'yearly:SUBSCRIPTION_RENEWAL:user-1:pay-1:123:1',
+    });
+    const receipt = await fixtures.retrieve();
+    receipt.total_amount = 12000;
+    fixtures.lineItems.mockResolvedValue({
+      currency: 'USD',
+      items: [
+        {
+          items_id: 'product-1',
+          amount: 12000,
+          tax: 0,
+          refundable_amount: 12000,
+        },
+      ],
+    });
+    const order = await readDodoOrder(
+      createAdminDodoClient(),
+      'pay-1',
+      fixtures.db as never
+    );
+    const page = await listAdminOrders({ pageIndex: 0 });
+    expect(order.partialRefundAmount).toBe(11900);
+    expect(page.orders[0].partialRefundAmount).toBe(order.partialRefundAmount);
+    expect(page.orders[0]).toMatchObject({
+      purchasedCredits: 1200,
+      grantedCredits: 100,
+      consumedCredits: 10,
+    });
   });
 });

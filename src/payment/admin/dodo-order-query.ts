@@ -5,7 +5,11 @@ import type { CreditDatabaseTransaction } from '@/credits/credits';
 import {
   summarizeOrderCredits,
   proportionalRefundAmount,
+  consumedCreditRefundAmount,
+  subscriptionPurchasedCredits,
 } from '@/credits/order-credits';
+import { findConfiguredPriceById, findPlanByPriceId } from '@/lib/price-plan';
+import { PlanIntervals } from '@/payment/types';
 import { getDb } from '@/db';
 import {
   creditTransaction,
@@ -182,12 +186,43 @@ export async function readDodoOrder(
     )
   );
   const credits = summarizeOrderCredits(entries, paymentId);
+  const originalPriceId = z
+    .string()
+    .min(1)
+    .parse(receipt.metadata.priceId ?? record.priceId);
+  const originalPrice = findConfiguredPriceById(originalPriceId);
+  const purchasedCredits =
+    record.type === 'subscription'
+      ? subscriptionPurchasedCredits(
+          entries,
+          paymentId,
+          (originalPrice?.interval ?? record.interval) === PlanIntervals.YEAR,
+          findPlanByPriceId(originalPriceId)?.credits?.amount ?? 0
+        )
+      : credits.granted;
+  const partialRefundAmount =
+    record.type === 'subscription'
+      ? consumedCreditRefundAmount(
+          receipt.total_amount,
+          purchasedCredits,
+          credits.consumed,
+          refundedAmount,
+          refundableAmount
+        )
+      : proportionalRefundAmount(
+          receipt.total_amount,
+          credits.granted,
+          credits.remaining,
+          refundableAmount
+        );
   return {
     receipt,
     record,
     lineItems,
     requests,
     credits,
+    partialRefundAmount,
+    purchasedCredits,
     refundedAmount,
     refundableAmount,
     pendingRefund,
@@ -259,6 +294,8 @@ export async function listAdminOrders(input: {
         fullRefundAmount: 0,
         partialRefundAmount: 0,
         grantedCredits: 0,
+        purchasedCredits: 0,
+        consumedCredits: 0,
         remainingCredits: 0,
         usedOrExpiredCredits: 0,
         reclaimedCredits: 0,
@@ -272,12 +309,6 @@ export async function listAdminOrders(input: {
         if (input.userId && order.record.userId !== input.userId)
           throw new Error(`付款与筛选用户不符：${item.payment_id}`);
         const { credits } = order;
-        const partial = proportionalRefundAmount(
-          order.receipt.total_amount,
-          credits.granted,
-          credits.remaining,
-          order.refundableAmount
-        );
         return {
           ...base,
           amount: order.receipt.total_amount,
@@ -285,8 +316,10 @@ export async function listAdminOrders(input: {
           userId: order.record.userId,
           refundedAmount: order.refundedAmount,
           fullRefundAmount: order.refundableAmount,
-          partialRefundAmount: partial,
+          partialRefundAmount: order.partialRefundAmount,
           grantedCredits: credits.granted,
+          purchasedCredits: order.purchasedCredits,
+          consumedCredits: credits.consumed,
           remainingCredits: credits.remaining,
           usedOrExpiredCredits: credits.usedOrExpired,
           reclaimedCredits: credits.refunded,

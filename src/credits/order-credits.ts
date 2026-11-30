@@ -4,6 +4,8 @@ interface OrderCreditEntry {
   id: string;
   amount: number;
   remainingAmount: number | null;
+  consumedAmount: number;
+  idempotencyKey?: string | null;
   description: string | null;
   paymentId: string | null;
   expirationDate: Date | null;
@@ -31,29 +33,91 @@ export function summarizeOrderCredits(
   const reclaimByGrant: Record<string, number> = {};
   let granted = 0;
   let remaining = 0;
+  let consumed = 0;
   for (const grant of grants) {
     if (
       !Number.isSafeInteger(grant.amount) ||
       !Number.isSafeInteger(grant.remainingAmount) ||
       grant.remainingAmount! < 0 ||
-      grant.remainingAmount! > grant.amount
+      grant.remainingAmount! > grant.amount ||
+      !Number.isSafeInteger(grant.consumedAmount) ||
+      grant.consumedAmount < 0 ||
+      grant.consumedAmount + grant.remainingAmount! > grant.amount
     )
       throw new Error(`订单积分流水无效：${paymentId}/${grant.id}`);
     granted += grant.amount;
+    consumed += grant.consumedAmount;
     if (grant.expirationDate && grant.expirationDate <= now) continue;
     const available = grant.remainingAmount!;
     remaining += available;
     if (available) reclaimByGrant[grant.id] = available;
   }
-  if (remaining + refunded > granted)
+  if (consumed + remaining + refunded > granted)
     throw new Error(`订单积分总额不一致：${paymentId}`);
   return {
     granted,
     remaining,
+    consumed,
     usedOrExpired: granted - remaining - refunded,
     refunded,
     reclaimByGrant,
   };
+}
+
+// 首期原始额度不随后续发放、消耗、过期或套餐配置调整而变化。
+export function subscriptionPurchasedCredits(
+  entries: OrderCreditEntry[],
+  paymentId: string,
+  yearly: boolean,
+  configuredPeriodCredits: number
+) {
+  const grants = entries.filter(
+    (entry) => entry.paymentId === paymentId && entry.amount > 0
+  );
+  const firstYearly = grants.find(
+    (entry) =>
+      entry.idempotencyKey?.startsWith('yearly:SUBSCRIPTION_RENEWAL:') &&
+      entry.idempotencyKey.endsWith(':1')
+  );
+  const purchased =
+    firstYearly || yearly
+      ? (firstYearly?.amount ?? grants[0]?.amount ?? configuredPeriodCredits) *
+        12
+      : grants.length
+        ? grants.reduce((sum, grant) => sum + grant.amount, 0)
+        : configuredPeriodCredits;
+  if (!Number.isSafeInteger(purchased) || purchased <= 0)
+    throw new Error(`订单购买积分额度无效：${paymentId}/${purchased}`);
+  return purchased;
+}
+
+export function consumedCreditRefundAmount(
+  originalAmount: number,
+  purchasedCredits: number,
+  consumedCredits: number,
+  refundedAmount: number,
+  refundableAmount: number
+) {
+  for (const value of [
+    originalAmount,
+    purchasedCredits,
+    consumedCredits,
+    refundedAmount,
+    refundableAmount,
+  ]) {
+    if (!Number.isSafeInteger(value) || value < 0)
+      throw new Error(`退款金额或积分无效：${value}`);
+  }
+  if (!purchasedCredits || consumedCredits > purchasedCredits)
+    throw new Error(
+      `真实消耗超过购买积分或购买额度为零：${consumedCredits}/${purchasedCredits}`
+    );
+  // 按整笔付款计算可退总额，再扣已退金额，避免多次部分退款合计超过应退金额。
+  const eligible = Number(
+    (BigInt(originalAmount) * BigInt(purchasedCredits - consumedCredits)) /
+      BigInt(purchasedCredits)
+  );
+  return Math.min(Math.max(0, eligible - refundedAmount), refundableAmount);
 }
 
 export function proportionalRefundAmount(

@@ -48,6 +48,7 @@ vi.mock('@/payment/admin/dodo-order-query', () => ({
 vi.mock('dodopayments', () => ({ default: { APIError: fixtures.ApiError } }));
 
 import { refundAdminOrder } from '@/payment/admin/dodo-order-refund';
+import { consumedCreditRefundAmount } from '@/credits/order-credits';
 
 const input = () => ({
   paymentId: 'pay-1',
@@ -59,7 +60,13 @@ const input = () => ({
 const order = () => ({
   record: { userId: 'user-1', subscriptionId: 'sub-1' },
   receipt: { total_amount: 990, currency: 'USD' },
-  credits: { granted: 200, remaining: 100, reclaimByGrant: { 'grant-1': 100 } },
+  credits: {
+    granted: 200,
+    consumed: 100,
+    remaining: 100,
+    reclaimByGrant: { 'grant-1': 100 },
+  },
+  partialRefundAmount: consumedCreditRefundAmount(990, 200, 100, 0, 990),
   refundableAmount: 990,
   lineItems: { items: [{ items_id: 'product-1', refundable_amount: 990 }] },
   pendingRefund: fixtures.requests.some(
@@ -114,7 +121,7 @@ describe('管理员一键退款提交', () => {
     await expect(refundAdminOrder(input())).rejects.toThrow('正在处理');
     expect(fixtures.create).toHaveBeenCalledTimes(1);
   });
-  it('拒绝客户端伪造金额、使用旧积分数或没有可退积分', async () => {
+  it('拒绝客户端伪造金额、使用旧积分数或已无可退金额', async () => {
     await expect(
       refundAdminOrder({ ...input(), expectedAmount: 999 })
     ).rejects.toThrow('已变化');
@@ -123,7 +130,8 @@ describe('管理员一键退款提交', () => {
     ).rejects.toThrow('已变化');
     fixtures.read.mockImplementation(async () => ({
       ...order(),
-      credits: { ...order().credits, remaining: 0 },
+      credits: { ...order().credits, consumed: 200, remaining: 0 },
+      partialRefundAmount: 0,
     }));
     await expect(refundAdminOrder(input())).rejects.toThrow('没有可退金额');
     expect(fixtures.create).not.toHaveBeenCalled();
@@ -131,7 +139,16 @@ describe('管理员一键退款提交', () => {
   it('预留后积分发生变化，不调用退款 API，并释放预留', async () => {
     fixtures.read.mockImplementation(async () =>
       fixtures.requests.length
-        ? { ...order(), credits: { ...order().credits, remaining: 99 } }
+        ? {
+            ...order(),
+            partialRefundAmount: 490,
+            credits: {
+              ...order().credits,
+              consumed: 101,
+              remaining: 99,
+              reclaimByGrant: { 'grant-1': 99 },
+            },
+          }
         : order()
     );
     expect(await refundAdminOrder(input())).toMatchObject({
@@ -150,5 +167,27 @@ describe('管理员一键退款提交', () => {
     expect(fixtures.requests[0].status).toBe('unknown');
     await expect(refundAdminOrder(input())).rejects.toThrow('正在处理');
     expect(fixtures.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('全部过期但从未消耗时，部分退款仍可退整笔，预留为空也能防重复', async () => {
+    fixtures.read.mockImplementation(async () => ({
+      ...order(),
+      partialRefundAmount: 990,
+      credits: { granted: 200, consumed: 0, remaining: 0, reclaimByGrant: {} },
+    }));
+    await refundAdminOrder({
+      ...input(),
+      expectedAmount: 990,
+      expectedRemainingCredits: 0,
+    });
+    expect(fixtures.create.mock.calls[0][0].items[0].amount).toBe(990);
+    expect(fixtures.requests[0].reclaimByGrant).toEqual({});
+    await expect(
+      refundAdminOrder({
+        ...input(),
+        expectedAmount: 990,
+        expectedRemainingCredits: 0,
+      })
+    ).rejects.toThrow('正在处理');
   });
 });

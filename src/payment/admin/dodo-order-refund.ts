@@ -2,7 +2,6 @@ import 'server-only';
 
 import { randomUUID } from 'node:crypto';
 import type { CreditDatabaseTransaction } from '@/credits/credits';
-import { proportionalRefundAmount } from '@/credits/order-credits';
 import { getDb } from '@/db';
 import { paymentRefundRequest } from '@/db/schema';
 import { eq, sql } from 'drizzle-orm';
@@ -30,14 +29,7 @@ function refundAmount(
   order: Awaited<ReturnType<typeof readDodoOrder>>,
   mode: AdminRefundMode
 ) {
-  return mode === 'full'
-    ? order.refundableAmount
-    : proportionalRefundAmount(
-        order.receipt.total_amount,
-        order.credits.granted,
-        order.credits.remaining,
-        order.refundableAmount
-      );
+  return mode === 'full' ? order.refundableAmount : order.partialRefundAmount;
 }
 
 export async function refundAdminOrder(input: {
@@ -121,7 +113,7 @@ export async function refundAdminOrder(input: {
         reason:
           input.mode === 'full'
             ? '管理员发起全额退款'
-            : '按当前可用积分价值退款',
+            : '按实付金额扣除真实消耗积分价值退款',
         metadata: {
           adminRefundRequestId: request.id,
           adminUserId: input.adminUserId,

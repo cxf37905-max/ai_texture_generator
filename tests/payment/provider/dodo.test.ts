@@ -424,6 +424,7 @@ import {
   addSubscriptionCredits,
   canAddCreditsByType,
   consumeCredits,
+  processExpiredCreditsForUsers,
   settlePaymentRefund,
 } from '@/credits/credits';
 import {
@@ -431,6 +432,11 @@ import {
   distributeCreditsToAllUsers,
 } from '@/credits/distribute';
 import { getYearlyCreditPeriods } from '@/credits/yearly-credit-periods';
+import {
+  consumedCreditRefundAmount,
+  subscriptionPurchasedCredits,
+  summarizeOrderCredits,
+} from '@/credits/order-credits';
 import { getCurrentPlanAction } from '@/actions/get-current-plan';
 import { checkPremiumAccess } from '@/lib/premium-access';
 import { createPortalAction } from '@/actions/create-customer-portal-session';
@@ -3021,4 +3027,146 @@ describe('Dodo 订单边界校验', () => {
     await expect(deliver(new DodoProvider())).rejects.toThrow('找不到');
     expect(balance()).toBe(0);
   });
+});
+
+describe('真实消耗计数与月付年付退款回归', () => {
+  it.each([
+    'month',
+    'year',
+  ] as const)('%s 消费、过期清理和重复退款保持消耗计数，保留其他积分', async (interval) => {
+    const record = seed();
+    const priceId = interval === 'year' ? 'PROD_year' : 'PROD_month';
+    fixtures.plans[0].credits.amount = 100;
+    Object.assign(record, {
+      priceId,
+      interval,
+      invoiceId: 'pay-usage',
+      paid: true,
+      status: 'active',
+    });
+    await addSubscriptionCredits('user-1', priceId, new Date(), 'pay-usage');
+    await addCredits({
+      userId: 'user-1',
+      amount: 100,
+      type: 'SUBSCRIPTION_RENEWAL',
+      description: '其他付款',
+      paymentId: 'pay-other',
+      idempotencyKey: 'other-payment',
+      expireDays: 60,
+    });
+    await addCredits({
+      userId: 'user-1',
+      amount: 50,
+      type: 'REGISTER_GIFT',
+      description: '赠送积分',
+      idempotencyKey: 'gift',
+    });
+    const consume = {
+      userId: 'user-1',
+      amount: 10,
+      description: '真实消费',
+      idempotencyKey: 'one-consumption',
+    };
+    await consumeCredits(consume);
+    await consumeCredits(consume);
+    const own = grants().find((entry) => entry.paymentId === 'pay-usage')!;
+    expect(own).toMatchObject({ consumedAmount: 10, remainingAmount: 90 });
+    expect(balance()).toBe(240);
+    vi.setSystemTime(new Date('2026-05-04T15:00:00Z'));
+    await processExpiredCreditsForUsers(['user-1']);
+    expect(own).toMatchObject({ consumedAmount: 10, remainingAmount: 0 });
+    expect(balance()).toBe(150);
+    const entries = fixtures.state.creditTransaction as any;
+    const summary = summarizeOrderCredits(entries, 'pay-usage');
+    const purchased = subscriptionPurchasedCredits(
+      entries,
+      'pay-usage',
+      interval === 'year',
+      999
+    );
+    const originalAmount = interval === 'year' ? 12000 : 990;
+    const amount = consumedCreditRefundAmount(
+      originalAmount,
+      purchased,
+      summary.consumed,
+      0,
+      originalAmount
+    );
+    expect(amount).toBe(interval === 'year' ? 11900 : 891);
+    const refundInput = {
+      provider: 'dodo',
+      refundId: 'refund-usage',
+      record: record as any,
+      paymentId: 'pay-usage',
+      originalAmount,
+      refundedAmount: amount,
+    };
+    await settlePaymentRefund(refundInput);
+    await settlePaymentRefund(refundInput);
+    expect(balance()).toBe(150);
+    expect(own.consumedAmount).toBe(10);
+    expect(refunds()).toHaveLength(1);
+    expect(record).toMatchObject({ paid: false, status: 'canceled' });
+  });
+
+  it('一次消费跨两笔付款，分别累计实际扣除额，重复请求不多记', async () => {
+    fixtures.plans[0].credits.amount = 100;
+    await addSubscriptionCredits(
+      'user-1',
+      'PROD_month',
+      new Date(),
+      'pay-month'
+    );
+    await addSubscriptionCredits('user-1', 'PROD_year', new Date(), 'pay-year');
+    await addCredits({
+      userId: 'user-1',
+      amount: 50,
+      type: 'REGISTER_GIFT',
+      description: '赠送积分',
+      idempotencyKey: 'mixed-gift',
+    });
+    const input = {
+      userId: 'user-1',
+      amount: 130,
+      description: '跨付款消费',
+      idempotencyKey: 'mixed-consumption',
+    };
+    await consumeCredits(input);
+    await consumeCredits(input);
+    expect(
+      grants().find((entry) => entry.paymentId === 'pay-month')
+    ).toMatchObject({ consumedAmount: 100, remainingAmount: 0 });
+    expect(
+      grants().find((entry) => entry.paymentId === 'pay-year')
+    ).toMatchObject({ consumedAmount: 30, remainingAmount: 70 });
+    expect(
+      grants().find((entry) => entry.type === 'REGISTER_GIFT')
+    ).toMatchObject({ consumedAmount: 0, remainingAmount: 50 });
+    expect(balance()).toBe(120);
+  });
+});
+
+it('消费记账失败时，新增消耗计数与原余额一起回滚', async () => {
+  await addCredits({
+    userId: 'user-1',
+    amount: 100,
+    type: 'SUBSCRIPTION_RENEWAL',
+    description: '回滚验证',
+    paymentId: 'pay-rollback',
+    idempotencyKey: 'rollback-grant',
+  });
+  const insert = vi.spyOn(fixtures.db, 'insert').mockImplementationOnce(() => {
+    throw new Error('模拟消费记账失败');
+  });
+  try {
+    await expect(
+      consumeCredits({ userId: 'user-1', amount: 10, description: '失败消费' })
+    ).rejects.toThrow('模拟消费记账失败');
+    expect(
+      grants().find((entry) => entry.paymentId === 'pay-rollback')
+    ).toMatchObject({ consumedAmount: 0, remainingAmount: 100 });
+    expect(balance()).toBe(100);
+  } finally {
+    insert.mockRestore();
+  }
 });
