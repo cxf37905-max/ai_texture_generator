@@ -186,10 +186,13 @@ export async function readDodoOrder(
     )
   );
   const credits = summarizeOrderCredits(entries, paymentId);
+  const purchasedProductId = lineItems.items.find((item) =>
+    findConfiguredPriceById(item.items_id)
+  )?.items_id;
   const originalPriceId = z
     .string()
     .min(1)
-    .parse(receipt.metadata.priceId ?? record.priceId);
+    .parse(purchasedProductId ?? receipt.metadata.priceId ?? record.priceId);
   const originalPrice = findConfiguredPriceById(originalPriceId);
   const purchasedCredits =
     record.type === 'subscription'

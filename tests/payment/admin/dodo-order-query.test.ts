@@ -58,7 +58,9 @@ vi.mock('@/config/website', () => ({
   findPaymentPriceKey: () => ({ provider: 'dodo' }),
 }));
 vi.mock('@/lib/price-plan', () => ({
-  findConfiguredPriceById: () => ({ interval: fixtures.interval }),
+  findConfiguredPriceById: (id: string) => ({
+    interval: id === 'original-month' ? 'month' : fixtures.interval,
+  }),
   findPlanByPriceId: () => ({ credits: { amount: fixtures.periodCredits } }),
 }));
 vi.mock('dodopayments', () => ({
@@ -129,6 +131,35 @@ beforeEach(() => {
 });
 
 describe('Dodo 后台订单读取', () => {
+  it('订阅换套餐后仍按原付款商品的月付周期计算，避免使用旧元信息或当前套餐', async () => {
+    fixtures.interval = 'year';
+    fixtures.periodCredits = 999;
+    Object.assign(fixtures.rows.creditTransaction[0], {
+      amount: 100,
+      consumedAmount: 10,
+      remainingAmount: 90,
+    });
+    const receipt = await fixtures.retrieve();
+    receipt.metadata.priceId = 'stale-year';
+    fixtures.lineItems.mockResolvedValue({
+      currency: 'USD',
+      items: [
+        {
+          items_id: 'original-month',
+          amount: 990,
+          tax: 0,
+          refundable_amount: 990,
+        },
+      ],
+    });
+    const page = await listAdminOrders({ pageIndex: 0 });
+    expect(page.orders[0]).toMatchObject({
+      purchasedCredits: 100,
+      consumedCredits: 10,
+      partialRefundAmount: 891,
+      error: null,
+    });
+  });
   it('同一用户有多个付款客户记录时，都查询，避免漏掉较早的付款', async () => {
     fixtures.rows.user.push({ id: 'user-1', name: '用户' });
     fixtures.rows.payment.push({
