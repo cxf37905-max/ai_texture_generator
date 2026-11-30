@@ -42,7 +42,7 @@ function subscriptionPlan(
     ],
     isFree: false,
     isLifetime: false,
-    credits: { enable: true, amount: credits, expireDays: 30 },
+    credits: { enable: true, amount: credits, expireDays: 365 },
   };
 }
 // 客服邮箱只改这一处，法律页面、联系入口和邮件收件人共用。
@@ -212,7 +212,7 @@ export const websiteConfig: WebsiteConfig = {
         credits: {
           enable: true,
           amount: 1000,
-          expireDays: 30,
+          expireDays: 365,
         },
       },
       lifetime: {
