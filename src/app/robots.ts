@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next';
-import { getBaseUrl } from '@/lib/urls';
+import { publicSiteOrigin } from '@/lib/urls';
 
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -8,6 +8,6 @@ export default function robots(): MetadataRoute.Robots {
       allow: '/',
       disallow: ['/api/*', '/settings/*', '/dashboard/*'],
     },
-    sitemap: `${getBaseUrl()}/sitemap.xml`,
+    sitemap: `${publicSiteOrigin}/sitemap.xml`,
   };
 }

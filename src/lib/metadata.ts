@@ -4,7 +4,7 @@ import { routing } from '@/i18n/routing';
 import type { Metadata } from 'next';
 import type { Locale } from 'next-intl';
 import { generateAlternates, getCurrentHreflang } from './hreflang';
-import { getBaseUrl, getImageUrl, getUrlWithLocale } from './urls';
+import { publicSiteOrigin, getPathWithLocale } from './urls';
 
 /**
  * Construct the metadata object for the current page (in docs/guides)
@@ -29,11 +29,11 @@ export function constructMetadata({
   title = title || defaultMessages.Metadata.title;
   description = description || defaultMessages.Metadata.description;
   image = image || websiteConfig.metadata.images?.ogImage;
-  const ogImageUrl = getImageUrl(image || '');
+  const ogImageUrl = new URL(image || '/', publicSiteOrigin);
 
   // Generate canonical URL from pathname and locale
   const pageUrl = locale
-    ? new URL(getUrlWithLocale(pathname || '', locale))
+    ? new URL(getPathWithLocale(pathname || '/', locale), publicSiteOrigin)
     : undefined;
   const canonicalUrl =
     canonical ??
@@ -72,16 +72,10 @@ export function constructMetadata({
       title,
       description,
       images: [ogImageUrl.toString()],
-      site: getBaseUrl(),
-    },
-    icons: {
-      icon: '/texture-studio.svg',
-      shortcut: '/texture-studio.svg',
-      apple: '/apple-touch-icon.png',
     },
     // 首页已使用完整地址，避免框架删掉根地址末尾的斜杠。
-    metadataBase: pageUrl?.pathname === '/' ? null : new URL(getBaseUrl()),
-    manifest: `${getBaseUrl()}/manifest.webmanifest`,
+    metadataBase: pageUrl?.pathname === '/' ? null : new URL(publicSiteOrigin),
+    manifest: `${publicSiteOrigin}/manifest.webmanifest`,
     ...(noIndex && {
       robots: {
         index: false,

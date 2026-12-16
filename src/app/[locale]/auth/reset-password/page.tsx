@@ -17,6 +17,7 @@ export async function generateMetadata({
   });
 
   return constructMetadata({
+    noIndex: true,
     title: pt('title') + ' | ' + t('title'),
     description: t('description'),
     locale,

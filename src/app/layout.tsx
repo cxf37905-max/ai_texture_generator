@@ -1,4 +1,13 @@
+import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+
+export const metadata: Metadata = {
+  icons: {
+    icon: '/texture-studio.svg',
+    shortcut: '/texture-studio.svg',
+    apple: '/apple-touch-icon.png',
+  },
+};
 
 interface Props {
   children: ReactNode;

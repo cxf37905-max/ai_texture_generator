@@ -9,10 +9,25 @@ import {
   routing,
 } from './i18n/routing';
 import {
+  Routes,
   DEFAULT_LOGIN_REDIRECT,
   protectedRoutes,
   routesNotAllowedByLoggedInUsers,
 } from './routes';
+
+import { websiteConfig } from './config/website';
+
+const hiddenSections = new Set<string>([
+  Routes.About,
+  Routes.Contact,
+  Routes.Waitlist,
+  Routes.Changelog,
+  Routes.Roadmap,
+  Routes.Ai,
+  '/test',
+  ...(!websiteConfig.blog.enable ? [Routes.Blog] : []),
+  ...(!websiteConfig.docs.enable ? [Routes.Docs] : []),
+]);
 
 const intlMiddleware = createMiddleware(routing);
 
@@ -37,6 +52,19 @@ const intlMiddleware = createMiddleware(routing);
 export default async function proxy(req: NextRequest) {
   const { nextUrl } = req;
   console.log('>> proxy start, pathname', nextUrl.pathname);
+
+  const pathnameWithoutLocale = getPathnameWithoutLocale(
+    nextUrl.pathname,
+    LOCALES
+  );
+  const root = '/' + pathnameWithoutLocale.split('/')[1];
+  if (
+    hiddenSections.has(root) ||
+    (!websiteConfig.apikeys.enable &&
+      pathnameWithoutLocale === Routes.SettingsApiKeys)
+  ) {
+    return new Response('Not Found', { status: 404 });
+  }
 
   // When AI agents request docs with markdown preference, serve markdown content
   // https://www.fumadocs.dev/docs/integrations/llms#accept
@@ -85,12 +113,6 @@ export default async function proxy(req: NextRequest) {
   const sessionCookie = getSessionCookie(req);
   const isLoggedIn = !!sessionCookie;
   // console.log('proxy, isLoggedIn', isLoggedIn);
-
-  // Get the pathname of the request (e.g. /zh/dashboard to /dashboard)
-  const pathnameWithoutLocale = getPathnameWithoutLocale(
-    nextUrl.pathname,
-    LOCALES
-  );
 
   // If the route can not be accessed by logged in users, redirect if the user is logged in
   if (isLoggedIn) {
@@ -148,6 +170,10 @@ function getPathnameWithoutLocale(pathname: string, locales: string[]): string {
 export const config = {
   // The `matcher` is relative to the `basePath`
   matcher: [
+    '/docs/:path*',
+    '/:locale/docs/:path*',
+    '/blog/:path*',
+    '/:locale/blog/:path*',
     // Match all pathnames except for
     // - if they start with `/api`, `/_next` or `/_vercel`
     // - if they contain a dot (e.g. `favicon.ico`)

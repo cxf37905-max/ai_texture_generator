@@ -3,6 +3,7 @@ import { getMDXComponents } from '@/components/docs/mdx-components';
 import { LLMCopyButton, ViewOptions } from '@/components/docs/page-actions';
 import { PremiumBadge } from '@/components/premium/premium-badge';
 import { PremiumGuard } from '@/components/premium/premium-guard';
+import { websiteConfig } from '@/config/website';
 import { LOCALES } from '@/i18n/routing';
 import { constructMetadata } from '@/lib/metadata';
 import { source } from '@/lib/source';
@@ -20,6 +21,7 @@ import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 
 export function generateStaticParams() {
+  if (!websiteConfig.docs.enable) return [];
   const slugParams = source.generateParams();
   const params = LOCALES.flatMap((locale) =>
     slugParams.map((param) => ({

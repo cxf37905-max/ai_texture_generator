@@ -5,7 +5,7 @@ import { generateHreflangUrls } from '@/lib/hreflang';
 import { blogSource, categorySource, source } from '@/lib/source';
 import type { MetadataRoute } from 'next';
 import type { Locale } from 'next-intl';
-import { getBaseUrl } from '@/lib/urls';
+import { publicSiteOrigin } from '@/lib/urls';
 
 type Href = Parameters<typeof getLocalePathname>[0]['href'];
 
@@ -15,14 +15,8 @@ type Href = Parameters<typeof getLocalePathname>[0]['href'];
 const staticRoutes = [
   '/',
   '/pricing',
-  '/about',
-  '/contact',
-  '/waitlist',
-  '/changelog',
   '/privacy',
   '/terms',
-  '/auth/login',
-  '/auth/register',
   ...(websiteConfig.blog.enable ? ['/blog'] : []),
   ...(websiteConfig.docs.enable ? ['/docs'] : []),
 ];
@@ -148,5 +142,5 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
 function getUrl(href: Href, locale: Locale) {
   const pathname = getLocalePathname({ locale, href });
-  return getBaseUrl() + pathname;
+  return publicSiteOrigin + pathname;
 }

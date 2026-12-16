@@ -1,6 +1,9 @@
 import { LOCALES, routing } from '@/i18n/routing';
 import type { Locale } from 'next-intl';
 
+// 搜索和分享使用正式域名，登录与支付仍使用当前环境地址。
+export const publicSiteOrigin = 'https://aitexture-generator.com';
+
 const baseUrl =
   process.env.NEXT_PUBLIC_BASE_URL ??
   `http://localhost:${process.env.PORT ?? 3000}`;

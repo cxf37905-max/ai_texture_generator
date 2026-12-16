@@ -57,7 +57,7 @@
       "unavailable": "Plans are currently unavailable. Please try again later."
     },
     "title": "Pricing",
-    "description": "Choose the plan that works best for you",
+    "description": "Compare monthly and yearly AI Texture Generator plans. See prices and how many credits each plan includes per month for 1K and 2K textures.",
     "subtitle": "Choose the plan that works best for you",
     "monthly": "Monthly",
     "yearly": "Yearly",
@@ -1025,7 +1025,7 @@
         },
         "item-5": {
           "question": "Can't find what you're looking for?",
-          "answer": "Use the Contact page or the support email listed in our policies."
+          "answer": "Use the support email listed in the footer."
         }
       }
     },

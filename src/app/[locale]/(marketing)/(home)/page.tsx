@@ -20,8 +20,6 @@ export async function generateMetadata({
     description: t('description'),
     locale,
     pathname: '',
-    canonical: 'https://aitexture-generator.com/',
-    image: '/images/texture-home/social-preview.jpg',
   });
 }
 

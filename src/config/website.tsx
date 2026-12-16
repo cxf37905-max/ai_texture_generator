@@ -73,7 +73,7 @@ export const websiteConfig: WebsiteConfig = {
   },
   metadata: {
     images: {
-      ogImage: '/og.png',
+      ogImage: '/images/texture-home/social-preview.jpg',
       logoLight: '/texture-studio.svg',
     },
     social: {
@@ -122,12 +122,12 @@ export const websiteConfig: WebsiteConfig = {
     },
   },
   blog: {
-    enable: true,
+    enable: false,
     paginationSize: 6,
     relatedPostsSize: 3,
   },
   docs: {
-    enable: true,
+    enable: false,
   },
   mail: {
     enable: true,

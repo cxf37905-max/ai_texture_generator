@@ -1,3 +1,4 @@
+import { websiteConfig } from '@/config/website';
 import { docsI18nConfig } from '@/lib/docs/i18n';
 import { source } from '@/lib/source';
 import { createI18nSearchAPI } from 'fumadocs-core/search/server';
@@ -51,6 +52,7 @@ const searchAPI = createI18nSearchAPI('advanced', {
  * https://github.com/fuma-nama/fumadocs/blob/dev/packages/core/src/search/orama/create-endpoint.ts#L19
  */
 export const GET = async (request: Request) => {
+  if (!websiteConfig.docs.enable) return new Response(null, { status: 404 });
   const response = await searchAPI.GET(request);
   return response;
 };
