@@ -4,11 +4,15 @@ import {
   getAiTexturePromptError,
 } from './ai-texture-input-rules';
 import { materialCategories } from './material-categories';
-import { aiTextureMethodSchema } from './ai-texture-types';
+import {
+  aiTextureMethodSchema,
+  aiTextureResolutionSchema,
+} from './ai-texture-types';
 
 export const aiTextureInputSchema = z.object({
   id: z.uuid(),
   method: aiTextureMethodSchema,
+  resolution: aiTextureResolutionSchema.default(2048),
   category: z.enum(materialCategories.map((category) => category.id)),
   prompt: z
     .string()

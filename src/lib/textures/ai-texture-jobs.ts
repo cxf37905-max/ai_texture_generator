@@ -1,13 +1,17 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
-import { addCredits, consumeCredits } from '@/credits/credits';
-import { CREDIT_TRANSACTION_TYPE } from '@/credits/types';
+import { and, eq, isNull, inArray } from 'drizzle-orm';
+import { lockUserCredits } from '@/credits/credit-lock';
+import {
+  chargeGenerationCredits,
+  settleGenerationCredits,
+} from '@/credits/generation-credits';
 import { getDb } from '@/db';
 import { textureGeneration } from '@/db/schema';
 import { aiTextureCost, requireFalKey } from './ai-texture-config';
 import {
   readFalTexture,
+  prepareFalTexture,
   submitFalTexture,
   isTerminalFalFailure,
 } from './fal-texture-provider';
@@ -16,8 +20,20 @@ import type { z } from 'zod';
 import type { AiTextureMaps } from './ai-texture-types';
 import { aiTextureStorage, archiveAiTextureMaps } from './ai-texture-storage';
 import { retryTextureStorage } from './retry-texture-storage';
+import { retryTexturePreparation } from './retry-texture-preparation';
+import { falTextureWebhookUrl } from './fal-texture-webhook-url';
+import { DuplicateAiTextureError } from './duplicate-ai-texture-error';
 
 type GenerationRecord = typeof textureGeneration.$inferSelect;
+
+function textureRequestHash(
+  input: z.infer<typeof aiTextureInputSchema>,
+  fileBytes?: Uint8Array
+) {
+  const hash = createHash('sha256').update(JSON.stringify(input));
+  if (fileBytes) hash.update(fileBytes);
+  return hash.digest('hex');
+}
 
 export async function findAiTextureJob(id: string, userId: string) {
   const db = await getDb();
@@ -38,14 +54,52 @@ export function publicAiTextureJob(job: GenerationRecord) {
     credits: job.credits,
     category: job.category,
     method: job.method,
+    resolution: job.resolution,
     prompt: job.prompt,
     createdAt: job.createdAt.toISOString(),
     previewSettings: job.previewSettings,
+    ...(job.status === 'completed' && job.storedMaps
+      ? { mapKeys: Object.keys(job.storedMaps) }
+      : {}),
     error: job.error,
   };
 }
 
+// 只由通过平台验签和本地任务口令校验的结果回调调用。
+export async function receiveFalTextureCallback(
+  id: string,
+  requestId: string,
+  failed: boolean
+) {
+  const db = await getDb();
+  const [job] = await db
+    .select()
+    .from(textureGeneration)
+    .where(eq(textureGeneration.id, id))
+    .limit(1);
+  if (!job) return null;
+  if (job.requestId && job.requestId !== requestId)
+    throw new Error(`平台任务编号不一致：${id}`);
+  if (!['submitting', 'queued'].includes(job.status)) return job;
+  const [bound] = await db
+    .update(textureGeneration)
+    .set({ requestId, status: 'queued', updatedAt: new Date() })
+    .where(
+      and(
+        eq(textureGeneration.id, id),
+        eq(textureGeneration.status, 'submitting'),
+        isNull(textureGeneration.requestId)
+      )
+    )
+    .returning();
+  const current = bound ?? job;
+  return failed ? refundFailedJob(current) : current;
+}
+
 async function refundFailedJob(job: GenerationRecord) {
+  const platformRequestId = job.requestId;
+  if (!platformRequestId)
+    throw new Error(`拒绝没有平台任务编号的失败退款：${job.id}`);
   const db = await getDb();
   return db.transaction(async (tx) => {
     const [failed] = await tx
@@ -53,24 +107,24 @@ async function refundFailedJob(job: GenerationRecord) {
       .set({
         status: 'failed',
         error:
-          'Generation failed. Please try again later. Your credits have been returned.',
+          'Generation failed. Please try again later. Your credit charge has been reversed.',
         updatedAt: new Date(),
       })
       .where(
         and(
           eq(textureGeneration.id, job.id),
           eq(textureGeneration.userId, job.userId),
-          sql`${textureGeneration.status} in ('submitting', 'queued')`
+          eq(textureGeneration.requestId, platformRequestId),
+          eq(textureGeneration.status, 'queued')
         )
       )
       .returning();
     if (!failed) return (await findAiTextureJob(job.id, job.userId))!;
-    await addCredits({
+    await settleGenerationCredits({
       userId: job.userId,
-      amount: job.credits,
-      type: CREDIT_TRANSACTION_TYPE.REFUND,
+      taskId: job.id,
+      status: 'failed',
       description: `AI texture generation failed: ${job.id}`,
-      idempotencyKey: `texture-refund:${job.id}`,
       transaction: tx,
     });
     return failed;
@@ -80,54 +134,111 @@ async function refundFailedJob(job: GenerationRecord) {
 export async function createAiTextureJob(
   userId: string,
   input: z.infer<typeof aiTextureInputSchema>,
-  file?: File
+  file?: File,
+  allowDuplicate = false
 ) {
-  requireFalKey();
-  aiTextureStorage();
-  const cost = aiTextureCost(input.method);
-  const hash = createHash('sha256').update(JSON.stringify(input));
-  if (file) hash.update(new Uint8Array(await file.arrayBuffer()));
-  const inputHash = hash.digest('hex');
-  const db = await getDb();
-  const created = await db.transaction(async (tx) => {
-    const [job] = await tx
-      .insert(textureGeneration)
-      .values({
-        ...input,
+  const preparation = await retryTexturePreparation(async () => {
+    requireFalKey();
+    aiTextureStorage();
+    const fileBytes = file
+      ? new Uint8Array(await file.arrayBuffer())
+      : undefined;
+    const inputHash = textureRequestHash(input, fileBytes);
+    const db = await getDb();
+    const previous = await findAiTextureJob(input.id, userId);
+    if (previous) {
+      if (previous.inputHash !== inputHash)
+        throw new Error(
+          'The generation request does not match the original request.'
+        );
+      return {
+        db,
+        existing: previous,
+        created: null,
+        payload: null,
+        webhookUrl: null,
+      };
+    }
+    const webhookUrl = falTextureWebhookUrl(input.id);
+    const payload = await prepareFalTexture(
+      input.method,
+      input.prompt,
+      file,
+      input.resolution
+    );
+    const created = await db.transaction(async (tx) => {
+      // 同一账号的检查和创建排队执行，防止两个页面同时绕过重复提醒。
+      await lockUserCredits(tx, userId);
+      if (!allowDuplicate) {
+        const pending = await tx
+          .select()
+          .from(textureGeneration)
+          .where(
+            and(
+              eq(textureGeneration.userId, userId),
+              eq(textureGeneration.method, input.method),
+              eq(textureGeneration.category, input.category),
+              eq(textureGeneration.prompt, input.prompt),
+              inArray(textureGeneration.status, [
+                'submitting',
+                'queued',
+                'saving',
+              ])
+            )
+          );
+        const duplicate = pending.find(
+          (job) =>
+            job.id !== input.id &&
+            job.inputHash ===
+              textureRequestHash({ ...input, id: job.id }, fileBytes)
+        );
+        if (duplicate) throw new DuplicateAiTextureError(duplicate.id);
+      }
+      const [job] = await tx
+        .insert(textureGeneration)
+        .values({
+          ...input,
+          userId,
+          inputHash,
+          credits: aiTextureCost(input.method, input.resolution),
+          status: 'submitting',
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!job) return null;
+      await chargeGenerationCredits({
         userId,
-        inputHash,
-        credits: cost,
-        status: 'submitting',
-      })
-      .onConflictDoNothing()
-      .returning();
-    if (!job) return null;
-    await consumeCredits({
-      userId,
-      amount: cost,
-      description: `AI texture generation: ${input.method} (${job.id})`,
-      transaction: tx,
-      idempotencyKey: `texture-charge:${job.id}`,
+        taskId: job.id,
+        credits: aiTextureCost(input.method, input.resolution),
+        description: `AI texture generation: ${input.method} (${job.id})`,
+        transaction: tx,
+      });
+      return job;
     });
-    return job;
+    if (!created) {
+      const existing = await findAiTextureJob(input.id, userId);
+      if (!existing || existing.inputHash !== inputHash)
+        throw new Error(
+          'The generation request does not match the original request.'
+        );
+      return { db, existing, created: null, payload: null, webhookUrl: null };
+    }
+    return { db, existing: null, created, payload, webhookUrl };
   });
-  if (!created) {
-    const existing = await findAiTextureJob(input.id, userId);
-    if (!existing || existing.inputHash !== inputHash)
-      throw new Error(
-        'The generation request does not match the original request.'
-      );
-    return existing;
-  }
+  if (preparation.existing) return preparation.existing;
+  const { db, created, payload, webhookUrl } = preparation;
+  if (!created || !payload || !webhookUrl)
+    throw new Error('生成准备没有返回完整任务');
   let requestId: string;
   try {
-    requestId = await submitFalTexture(input.method, input.prompt, file);
+    requestId = await submitFalTexture(input.method, payload, webhookUrl);
   } catch (error) {
     console.error('材质生成提交失败', {
       id: created.id,
       type: error instanceof Error ? error.name : 'unknown',
     });
-    return refundFailedJob(created);
+    // 请求已经发出，但回执不确定：保留扣分与任务，只等待平台回调，绝不重发。
+    return created;
   }
   // 从这里开始只重试自有存储，绝不重新提交付费生成。
   try {
@@ -163,7 +274,6 @@ export async function refreshAiTextureJob(
   job: GenerationRecord
 ): Promise<GenerationRecord> {
   if (job.status === 'submitting') {
-    if (Date.now() - job.createdAt.getTime() <= 5 * 60 * 1000) return job;
     const receipt = await aiTextureStorage().getObjectJSON<{
       requestId: string;
     }>(`generations/${job.id}/receipt.json`);
@@ -184,7 +294,7 @@ export async function refreshAiTextureJob(
         )
         .returning();
       return restored ?? job;
-    } else return refundFailedJob(job);
+    } else return job;
   }
   if (job.status === 'saving' && job.maps) {
     const storedMaps = await archiveAiTextureMaps(job.id, job.maps);
@@ -213,12 +323,7 @@ export async function refreshAiTextureJob(
   try {
     maps = await readFalTexture(job.method, job.requestId);
   } catch (error) {
-    if (
-      isTerminalFalFailure(error) ||
-      (error instanceof Error && error.name === 'ZodError') ||
-      (error instanceof Error && error.message.startsWith('生成结果缺少贴图'))
-    )
-      return refundFailedJob(job);
+    if (isTerminalFalFailure(error)) return refundFailedJob(job);
     throw new Error(
       'Unable to check generation progress. Please retry this request.'
     );

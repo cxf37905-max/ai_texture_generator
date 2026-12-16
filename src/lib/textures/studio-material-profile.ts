@@ -1,6 +1,7 @@
 import {
   type MaterialId,
   defaultMaterialSettings,
+  maxMaterialRelief,
   getMaterialPreset,
   type ModelShape,
 } from './material-presets';
@@ -11,6 +12,8 @@ import { materialPresentation } from './material-presentation';
 import { previewShapeDepth } from './preview-shape-depth';
 
 export const studioDefaultRepeats = 1;
+// AI 生成材质共用固定突起基准，不随展示模型或材质分类变化。
+const aiTextureDepth = 0.025;
 
 // 数值按本站统一后的展示模型设置，可在这里逐款校准。
 // 模型边长约 2.05，位移值低于 0.05 时肉眼基本看不出起伏。
@@ -54,8 +57,9 @@ export function studioMaterialRenderSettings(
   const useDepth = materialReliefScale(material);
   return {
     displacement: {
-      scale:
-        material === 'clear-glass'
+      scale: material.startsWith('external:ai_')
+        ? aiTextureDepth * Math.min(maxMaterialRelief, Math.max(0, strength))
+        : material === 'clear-glass'
           ? 0
           : previewShapeDepth(
               (depthByFamily[preset.family] ?? previewRelief(material)) *

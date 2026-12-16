@@ -351,6 +351,7 @@ export default function MaterialViewer({
         size: result.size,
         source: originalPreview,
         pattern: {
+          material: settings.material,
           repeats: settings.repeats,
           seed: settings.seed,
           rotation: settings.rotation,

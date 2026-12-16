@@ -1,4 +1,4 @@
-import { boolean, integer, pgTable, text, timestamp, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, integer, jsonb, pgTable, text, timestamp, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { user } from "./auth.schema";
 import type { PaymentScene, PaymentStatus, PaymentType, PlanInterval } from "@/payment/types";
 
@@ -57,6 +57,7 @@ export const creditTransaction = pgTable("credit_transaction", {
 	amount: integer("amount").notNull(),
 	remainingAmount: integer("remaining_amount"),
 	consumedAmount: integer('consumed_amount').notNull().default(0),
+	consumedGrants: jsonb('consumed_grants').$type<Record<string, number>>(),
 	paymentId: text("payment_id"), // field name is paymentId, but actually it's invoiceId
 	idempotencyKey: text("idempotency_key"),
 	expirationDate: timestamp("expiration_date"),

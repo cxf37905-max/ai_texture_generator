@@ -41,6 +41,11 @@ export default function FaqSection() {
       answer: t('items.item-4.answer'),
     },
     {
+      id: 'item-6',
+      question: t('items.item-6.question'),
+      answer: t('items.item-6.answer'),
+    },
+    {
       id: 'item-5',
       question: t('items.item-5.question'),
       answer: t('items.item-5.answer'),

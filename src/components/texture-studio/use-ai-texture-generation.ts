@@ -6,30 +6,54 @@ import useSWR from 'swr';
 import { toast } from 'sonner';
 import { creditsKeys, useCreditBalance } from '@/hooks/use-credits';
 import { authClient } from '@/lib/auth-client';
+import { previewGenerationCharge } from '@/stores/generation-balance';
+import { aiTextureCredits } from '@/lib/textures/ai-texture-pricing';
 import {
   isAiTexturePending,
   type AiTextureJob,
   type AiTextureMethod,
+  type AiTextureResolution,
 } from '@/lib/textures/ai-texture-types';
 import type { MaterialCategory } from '@/lib/textures/material-categories';
 import type { GenerationMethod } from './texture-generation-input';
+import {
+  beginTextureSubmission,
+  settleTextureSubmission,
+} from '@/hooks/use-texture-task-summary';
+import {
+  animateTextureSubmission,
+  type TextureSubmissionOrigin,
+} from './animate-texture-submission';
 
 interface MethodJobs {
   latest: AiTextureJob | null;
   active: AiTextureJob | null;
 }
 
+class GenerationRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string
+  ) {
+    super(message);
+  }
+}
+
 async function readResponse<T>(response: Response): Promise<T> {
   const body = await response.json();
   if (!response.ok)
-    throw new Error(body.error ?? 'Unable to read your generation.');
+    throw new GenerationRequestError(
+      body.error ?? 'Unable to read your generation.',
+      response.status,
+      body.code
+    );
   return body;
 }
 
 export function useAiTextureGeneration(
   category: MaterialCategory,
   method: GenerationMethod,
-  applyMaterial: (job: AiTextureJob) => void,
   enabled = true
 ) {
   const { data: session, isPending: checkingSession } = authClient.useSession();
@@ -47,8 +71,44 @@ export function useAiTextureGeneration(
   const [failures, setFailures] = useState<
     Partial<Record<AiTextureMethod, string>>
   >({});
-  const current = useRef({ method, userId, applyMaterial });
-  current.current = { method, userId, applyMaterial };
+  const [checking, setChecking] = useState<
+    Partial<Record<AiTextureMethod, boolean>>
+  >({});
+  const [creditShortfall, setCreditShortfall] = useState<{
+    owner: string;
+    requiredCredits: number;
+    balance?: number;
+  } | null>(null);
+  const [duplicate, setDuplicate] = useState<{
+    owner: string;
+    method: AiTextureMethod;
+    category: MaterialCategory;
+    prompt: string;
+    resolution: AiTextureResolution;
+    file?: File;
+  } | null>(null);
+  const requests = useRef(new Map<AiTextureMethod, string>());
+  const accepted = useRef(new Map<AiTextureMethod, AiTextureJob>());
+  const submittedInputs = useRef(
+    new Map<
+      AiTextureMethod,
+      {
+        id: string;
+        prompt: string;
+        category: MaterialCategory;
+        file?: File;
+      }
+    >()
+  );
+  const superseded = useRef(new Set<string>());
+  const current = useRef({ method, userId });
+  if (current.current.userId !== userId) {
+    requests.current.clear();
+    accepted.current.clear();
+    submittedInputs.current.clear();
+    superseded.current.clear();
+  }
+  current.current = { method, userId };
   const historyReads = useRef(new Map<string, Promise<MethodJobs>>());
 
   function readMethodJobs([url, owner]: readonly [string, string]) {
@@ -73,6 +133,28 @@ export function useAiTextureGeneration(
     owner: string
   ) {
     if (current.current.userId !== owner) return;
+    const candidate = next.active;
+    const previous = accepted.current.get(forMethod);
+    const outstanding = requests.current.get(forMethod);
+    if (outstanding && candidate?.id !== outstanding) return;
+    if (previous && !candidate) return;
+    if (candidate && superseded.current.has(`${owner}:${candidate.id}`)) return;
+    if (
+      previous &&
+      candidate &&
+      previous.id !== candidate.id &&
+      previous.createdAt &&
+      candidate.createdAt &&
+      previous.createdAt > candidate.createdAt
+    )
+      return;
+    if (
+      previous?.id === candidate?.id &&
+      !isAiTexturePending(previous) &&
+      isAiTexturePending(candidate)
+    )
+      return;
+    if (candidate) accepted.current.set(forMethod, candidate);
     setAccountJobs((previous) => ({
       owner,
       records: {
@@ -80,8 +162,6 @@ export function useAiTextureGeneration(
         [forMethod]: next,
       },
     }));
-    if (next.latest && current.current.method === forMethod)
-      current.current.applyMaterial(next.latest);
     if (next.active?.status === 'failed') refreshCredits();
   }
 
@@ -94,90 +174,245 @@ export function useAiTextureGeneration(
     revalidateOnMount: true,
     revalidateOnFocus: true,
     refreshInterval: (records) =>
-      isAiTexturePending(records?.active) ? 2000 : 0,
+      isAiTexturePending(records?.active) ||
+      (method !== 'selection' &&
+        isAiTexturePending(accepted.current.get(method)))
+        ? 2000
+        : 0,
     onSuccess: (records) => {
       if (method !== 'selection' && userId)
         receiveJobs(records, method, userId);
     },
   });
-  const selected = method === 'selection' ? undefined : jobs[method];
+  // 站内返回时，当前账号和方式的缓存可能先于查询回执可用。
+  const selected =
+    !historyKey || method === 'selection'
+      ? undefined
+      : (jobs[method] ?? latest.data);
   const active = selected?.active;
   const pending = isAiTexturePending(active);
+  const previewJob =
+    active?.status === 'completed' ? active : pending ? null : selected?.latest;
+  const checkingCurrentMethod =
+    method !== 'selection' &&
+    requests.current.has(method) &&
+    Boolean(checking[method]);
+  const submittingCurrentMethod =
+    method !== 'selection' &&
+    requests.current.has(method) &&
+    Boolean(submitting[method]);
 
   async function generate(
     forMethod: AiTextureMethod,
     prompt: string,
-    file?: File
+    file?: File,
+    origin?: TextureSubmissionOrigin,
+    allowDuplicate = false,
+    resolution: AiTextureResolution = 2048
   ) {
-    if (
-      !userId ||
-      submitting[forMethod] ||
-      isAiTexturePending(jobs[forMethod]?.active)
-    )
-      return;
+    if (!userId || requests.current.has(forMethod)) return;
+    setDuplicate(null);
     setFailures((previous) => ({ ...previous, [forMethod]: undefined }));
-    setSubmitting((previous) => ({ ...previous, [forMethod]: true }));
-    let lastCompleted = jobs[forMethod]?.latest ?? null;
-    if (latest.isLoading && historyKey) {
-      // 点击后复用正在进行的查询，确认没有旧任务在运行再提交。
-      try {
-        const restored = await readMethodJobs(historyKey);
-        if (
-          current.current.userId !== userId ||
-          isAiTexturePending(restored.active)
-        ) {
-          setSubmitting((previous) => ({ ...previous, [forMethod]: false }));
+    const previousJob =
+      accepted.current.get(forMethod) ??
+      (forMethod === method ? active : undefined);
+    const previousInput = submittedInputs.current.get(forMethod);
+    if (
+      !allowDuplicate &&
+      isAiTexturePending(previousJob) &&
+      previousJob?.prompt?.trim() === prompt.trim() &&
+      previousJob.category === category &&
+      (previousJob.resolution ?? 2048) === resolution &&
+      (forMethod === 'description' ||
+        (previousInput?.id === previousJob.id && previousInput.file === file))
+    ) {
+      setDuplicate({
+        owner: userId,
+        method: forMethod,
+        category,
+        prompt,
+        resolution,
+        file,
+      });
+      return;
+    }
+    const requiredCredits = aiTextureCredits(forMethod, resolution);
+    // 已知余额不足时立即打开套餐，不查询旧任务，也不上传图片。
+    if (balance.data !== undefined && balance.data < requiredCredits) {
+      setCreditShortfall({
+        owner: userId,
+        requiredCredits,
+        balance: balance.data,
+      });
+      return;
+    }
+    const id = crypto.randomUUID();
+    submittedInputs.current.set(forMethod, { id, prompt, category, file });
+    const previousId =
+      requests.current.get(forMethod) ?? accepted.current.get(forMethod)?.id;
+    requests.current.set(forMethod, id);
+    const isCurrentRequest = () =>
+      current.current.userId === userId &&
+      requests.current.get(forMethod) === id;
+    setChecking((previous) => ({ ...previous, [forMethod]: true }));
+    beginTextureSubmission(userId, id);
+    animateTextureSubmission(origin);
+    const lastCompleted = jobs[forMethod]?.latest ?? null;
+    let available = balance.data;
+    let canSubmit = false;
+    try {
+      if (available === undefined) {
+        const checked = await balance.refetch();
+        if (current.current.userId !== userId) return;
+        if (checked.error || checked.data === undefined)
+          throw new Error('Unable to check your credits. Please try again.');
+        available = checked.data;
+        if (checked.data < requiredCredits) {
+          if (isCurrentRequest())
+            setCreditShortfall({
+              owner: userId,
+              requiredCredits,
+              balance: checked.data,
+            });
+          if (isCurrentRequest()) {
+            setChecking((previous) => ({ ...previous, [forMethod]: false }));
+            requests.current.delete(forMethod);
+            if (previousId) void latest.mutate();
+          }
           return;
         }
-        lastCompleted = restored.latest;
-      } catch {
+      }
+      canSubmit = true;
+    } catch (error) {
+      if (isCurrentRequest())
         setFailures((previous) => ({
           ...previous,
-          [forMethod]: 'Unable to check progress. Please try again later.',
+          [forMethod]:
+            error instanceof Error
+              ? error.message
+              : 'Unable to check progress. Please try again later.',
         }));
-        setSubmitting((previous) => ({ ...previous, [forMethod]: false }));
-        return;
+      if (isCurrentRequest()) {
+        requests.current.delete(forMethod);
+        if (previousId) void latest.mutate();
       }
+      return;
+    } finally {
+      if (!canSubmit) settleTextureSubmission(userId, id);
+      if (isCurrentRequest())
+        setChecking((previous) => ({ ...previous, [forMethod]: false }));
     }
+    if (current.current.userId !== userId) return;
+    if (isCurrentRequest())
+      setSubmitting((previous) => ({ ...previous, [forMethod]: true }));
     // 每次明确点击生成都是一个新任务；查询和恢复永远不会走到这里。
-    const id = crypto.randomUUID();
     const form = new FormData();
     form.set('id', id);
     form.set('method', forMethod);
+    form.set('resolution', String(resolution));
     form.set('category', category);
     form.set('prompt', prompt);
     if (file) form.set('image', file);
+    if (allowDuplicate) form.set('allowDuplicate', 'true');
+    const finishPreview = previewGenerationCharge(
+      userId,
+      id,
+      available,
+      requiredCredits
+    );
+    const syncBalance = () =>
+      queryClient.invalidateQueries({ queryKey: creditsKeys.all });
+    let receivedJob: AiTextureJob | undefined;
     try {
       const next = await readResponse<AiTextureJob>(
         await fetch('/api/texture-generation', { method: 'POST', body: form })
       );
+      receivedJob = next;
+      void finishPreview(false, syncBalance);
+      if (!isCurrentRequest()) return;
+      if (previousId) superseded.current.add(`${userId}:${previousId}`);
+      // 平台回执可能使用相同编号；客户端只接纳最后一次点击的回执。
+      requests.current.delete(forMethod);
       const records = { latest: lastCompleted, active: next };
       receiveJobs(records, forMethod, userId);
+      setSubmitting((previous) => ({ ...previous, [forMethod]: false }));
       if (current.current.method === forMethod) await latest.mutate(records);
-      refreshCredits();
     } catch (error) {
+      if (!isCurrentRequest()) return;
+      if (error instanceof GenerationRequestError && error.status < 500)
+        void finishPreview(true, syncBalance);
+      if (
+        error instanceof GenerationRequestError &&
+        error.status === 409 &&
+        error.code === 'DUPLICATE_GENERATION'
+      ) {
+        setDuplicate({
+          owner: userId,
+          method: forMethod,
+          category,
+          prompt,
+          resolution,
+          file,
+        });
+        return;
+      }
+      if (error instanceof GenerationRequestError && error.status === 402) {
+        setCreditShortfall({ owner: userId, requiredCredits });
+        return;
+      }
+      if (error instanceof GenerationRequestError && error.status < 500) {
+        setFailures((previous) => ({
+          ...previous,
+          [forMethod]: error.message,
+        }));
+        toast.error('Generation failed. Please try again.');
+        return;
+      }
       // 不重发 POST。网络中断时只查回执，防止一次操作重复付费。
       try {
         const recovered = await readResponse<AiTextureJob>(
           await fetch(`/api/texture-generation/${id}`)
         );
+        receivedJob = recovered;
+        void finishPreview(false, syncBalance);
+        if (!isCurrentRequest()) return;
+        if (previousId) superseded.current.add(`${userId}:${previousId}`);
+        requests.current.delete(forMethod);
         receiveJobs(
           { latest: lastCompleted, active: recovered },
           forMethod,
           userId
         );
+        setSubmitting((previous) => ({ ...previous, [forMethod]: false }));
         if (current.current.method === forMethod) await latest.mutate();
-        refreshCredits();
       } catch {
-        const message =
-          error instanceof Error
-            ? error.message
-            : 'Unable to start generation. Please try again later.';
-        setFailures((previous) => ({ ...previous, [forMethod]: message }));
-        toast.error(message);
+        if (!isCurrentRequest()) return;
+        // 原请求是否已到平台仍不确定：持续查原任务，不能报生成失败或重发。
+        receivedJob = {
+          id,
+          method: forMethod,
+          category,
+          prompt,
+          resolution,
+          credits: requiredCredits,
+          status: 'submitting',
+          createdAt: new Date().toISOString(),
+        };
+        requests.current.delete(forMethod);
+        const records = { latest: lastCompleted, active: receivedJob };
+        receiveJobs(records, forMethod, userId);
+        setSubmitting((previous) => ({ ...previous, [forMethod]: false }));
+        if (current.current.method === forMethod)
+          await latest.mutate(records, { revalidate: false });
       }
     } finally {
-      setSubmitting((previous) => ({ ...previous, [forMethod]: false }));
+      void finishPreview(false, syncBalance);
+      settleTextureSubmission(userId, id, receivedJob);
+      if (isCurrentRequest()) {
+        requests.current.delete(forMethod);
+        setSubmitting((previous) => ({ ...previous, [forMethod]: false }));
+        if (previousId) void latest.mutate();
+      }
     }
   }
 
@@ -185,15 +420,38 @@ export function useAiTextureGeneration(
     generate,
     session,
     checkingSession,
+    previewJob,
+    loadingHistory:
+      enabled &&
+      method !== 'selection' &&
+      (checkingSession ||
+        Boolean(
+          historyKey &&
+            !previewJob &&
+            !active &&
+            (!selected || latest.isLoading || latest.isValidating)
+        )),
     balance: balance.data,
-    busy: (method !== 'selection' && Boolean(submitting[method])) || pending,
+    activeJob: active,
+    submitting: submittingCurrentMethod,
+    checking: checkingCurrentMethod,
+    creditShortfall: creditShortfall?.owner === userId ? creditShortfall : null,
+    duplicateInput:
+      duplicate?.owner === userId &&
+      duplicate?.method === method &&
+      duplicate.category === category
+        ? duplicate
+        : null,
+    dismissDuplicate: () => setDuplicate(null),
+    dismissCreditShortfall: () => setCreditShortfall(null),
+    busy: submittingCurrentMethod || pending,
     error:
       (method === 'selection' ? null : failures[method]) ??
-      (latest.error
-        ? 'Unable to check progress. Please try again later.'
-        : active?.status === 'failed'
-          ? active.error
-          : null),
+      (!checkingCurrentMethod &&
+      !submittingCurrentMethod &&
+      active?.status === 'failed'
+        ? active.error
+        : null),
     status: active?.status,
   };
 }

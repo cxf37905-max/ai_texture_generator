@@ -1,11 +1,11 @@
 import 'server-only';
-import { ApiError, createFalClient } from '@fal-ai/client';
+import { createFalClient } from '@fal-ai/client';
+import { z } from 'zod';
 import { aiTextureEndpoints, requireFalKey } from './ai-texture-config';
 import { parseAiTextureMaps } from './ai-texture-result';
-import type { AiTextureMethod } from './ai-texture-types';
+import type { AiTextureMethod, AiTextureResolution } from './ai-texture-types';
 import { submitFalTextureRequest } from './submit-fal-texture-request';
-
-class FalTextureFailedError extends Error {}
+import { FalTextureFailedError } from './fal-texture-failure';
 
 function falClient() {
   return createFalClient({
@@ -22,10 +22,11 @@ function falClient() {
   });
 }
 
-export async function submitFalTexture(
+export async function prepareFalTexture(
   method: AiTextureMethod,
   prompt: string,
-  file?: File
+  file?: File,
+  resolution: AiTextureResolution = 2048
 ) {
   const client = falClient();
   const imageUrl = file ? await client.storage.upload(file) : undefined;
@@ -37,15 +38,23 @@ export async function submitFalTexture(
     'metalness',
   ] as const;
   const output = { maps: [...maps], output_format: 'png' as const };
-  return submitFalTextureRequest(method, {
+  return {
     ...output,
     prompt,
     enable_prompt_expansion: true,
-    image_size: { width: 2048, height: 2048 },
+    image_size: { width: resolution, height: resolution },
     num_images: 1,
     upscale_factor: 0,
     ...(imageUrl && { image_url: imageUrl }),
-  });
+  };
+}
+
+export function submitFalTexture(
+  method: AiTextureMethod,
+  input: Record<string, unknown>,
+  webhookUrl: string
+) {
+  return submitFalTextureRequest(method, input, webhookUrl);
 }
 
 export async function readFalTexture(
@@ -56,21 +65,16 @@ export async function readFalTexture(
   const endpoint = aiTextureEndpoints[method];
   const status = await client.queue.status(endpoint, { requestId });
   if (status.status !== 'COMPLETED') return null;
-  try {
-    const result = await client.queue.result(endpoint, { requestId });
-    return parseAiTextureMaps(result.data);
-  } catch (error) {
-    if (error instanceof ApiError)
-      throw new FalTextureFailedError(`生成接口返回失败：${error.status}`, {
-        cause: error,
-      });
-    throw error;
-  }
+  // 只有平台的已完成任务明确带有失败结果，才能触发积分返还。
+  const failure = z
+    .object({ status: z.literal('COMPLETED'), error: z.string().min(1) })
+    .safeParse(status);
+  if (failure.success)
+    throw new FalTextureFailedError(`生成平台确认失败：${failure.data.error}`);
+  const result = await client.queue.result(endpoint, { requestId });
+  return parseAiTextureMaps(result.data);
 }
 
 export function isTerminalFalFailure(error: unknown) {
-  return (
-    error instanceof FalTextureFailedError ||
-    (error instanceof ApiError && [400, 404, 422].includes(error.status))
-  );
+  return error instanceof FalTextureFailedError;
 }

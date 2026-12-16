@@ -118,7 +118,7 @@ export function ModeIllustration({
             </div>
             <div className="th-package-format">
               <Package size={20} aria-hidden="true" />
-              <span>2K · ZIP</span>
+              <span>1K / 2K · ZIP</span>
             </div>
           </div>
         </div>

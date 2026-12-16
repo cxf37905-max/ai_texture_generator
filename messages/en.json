@@ -2,7 +2,7 @@
   "Metadata": {
     "name": "AI Texture Generator",
     "title": "AI Texture Generator – Free, Unlimited, No Sign-Up",
-    "description": "Online AI texture generator for 3D models. Start free with texture selection, or use credits to create 2K PBR textures from text and images for Blender and Unity."
+    "description": "Online AI texture generator for 3D models. Start free with texture selection, or use credits to create 1K or 2K PBR textures from text and images for Blender and Unity."
   },
   "Common": {
     "premium": "Premium",
@@ -45,6 +45,17 @@
     }
   },
   "PricingPage": {
+    "CreditsDialog": {
+      "title": "Keep creating with more credits",
+      "balance": "This generation needs {required} credits. Your balance is {balance}.",
+      "required": "You need {required} available credits for this generation. Choose a plan to continue.",
+      "billingPeriod": "Billing period",
+      "annualCredits": "Billed yearly. Credits are added monthly for 12 months.",
+      "monthlyCredits": "Billed monthly. Credits are added each month.",
+      "choosePlan": "Choose {plan}",
+      "back": "Back to my texture",
+      "unavailable": "Plans are currently unavailable. Please try again later."
+    },
     "title": "Pricing",
     "description": "Choose the plan that works best for you",
     "subtitle": "Choose the plan that works best for you",
@@ -67,8 +78,7 @@
       "daysTrial": "{days}-day free trial",
       "includedCredits": "Includes {credits} credits per grant.",
       "monthlyCredits": "{credits, number} credits per month",
-      "descriptionGenerations": "Up to {count, number} text or flat-image generations",
-      "creditExpiryDays": "Credits expire {days} days after each grant.",
+      "creditValidityAndRollover": "Credits last {days, plural, =365 {1 year} other {# days}} and roll over monthly.",
       "creditsDoNotExpire": "These credits do not expire.",
       "month": "month",
       "year": "year",
@@ -98,7 +108,7 @@
       "description": "For more textures, more projects, and more iteration."
     },
     "textureFeatures": {
-      "resolution": "2K AI textures · 2048 × 2048",
+      "resolution": "1K or 2K AI textures",
       "adjustments": "Unlimited texture adjustments",
       "downloads": "Unlimited downloads of your textures",
       "promptOptimization": "Automatic prompt optimization",
@@ -461,7 +471,7 @@
       }
     },
     "avatar": {
-      "dashboard": "Dashboard",
+      "dashboard": "My Textures",
       "billing": "Billing",
       "credits": "Credits",
       "settings": "Settings"
@@ -469,7 +479,7 @@
   },
   "Dashboard": {
     "dashboard": {
-      "title": "Dashboard"
+      "title": "My Textures"
     },
     "admin": {
       "title": "Admin",
@@ -683,7 +693,7 @@
         },
         "balance": {
           "title": "Credit Balance",
-          "description": "Your credit balance",
+          "description": "Unused subscription credits roll over each month and are valid for 365 days from the date they’re added.",
           "credits": "Credits",
           "creditsDescription": "You have {credits} credits",
           "creditsExpired": "Credits expired",
@@ -700,7 +710,7 @@
           "purchase": "Purchase",
           "oneTimePurchase": "One-time purchase. No automatic renewal.",
           "termsOfService": "Terms of Service",
-          "creditExpiryDays": "Credits expire {days} days after purchase.",
+          "creditExpiryDays": "Credits are valid for {days} days from the date they’re added.",
           "creditsDoNotExpire": "These credits do not expire.",
           "processing": "Processing...",
           "popular": "Popular",
@@ -1008,6 +1018,10 @@
         "item-4": {
           "question": "What is the refund policy?",
           "answer": "Completed digital purchases are non-refundable except where required by law. We review eligible billing issues individually; see our Terms of Service."
+        },
+        "item-6": {
+          "question": "Do unused credits roll over?",
+          "answer": "Yes. Unused subscription credits roll over from month to month instead of resetting at the end of each month. Credits are valid for 365 days from the date they’re added to your account."
         },
         "item-5": {
           "question": "Can't find what you're looking for?",

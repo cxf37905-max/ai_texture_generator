@@ -5,6 +5,9 @@ import {
 import { defaultMaterialSettings } from '@/lib/textures/material-presets';
 import { registerExternalMaterial } from '@/lib/textures/external-materials';
 import { expect, it } from 'vitest';
+import { aiTexturePreset } from '@/lib/textures/ai-texture-preset';
+import { materialCategories } from '@/lib/textures/material-categories';
+import { aiPreviewModels } from '@/lib/textures/ai-preview-settings';
 
 registerExternalMaterial({
   id: 'external:cg_autumn_leaf_01',
@@ -118,4 +121,56 @@ it('单片叶子材质默认铺 2×2，普通与满铺落叶材质保持 1×', (
   expect(studioMaterialDefaults('external:ph_leafy_grass').repeats).toBe(1);
   expect(studioMaterialDefaults('external:gl_Leaf_001').repeats).toBe(1);
   expect(studioMaterialDefaults('fabric').repeats).toBe(1);
+});
+
+it.each([
+  'description',
+  'image',
+  'photo',
+] as const)('%s 在全部分类、全部AI模型中固定使用0.025，默认铺设数仍为1', (method) => {
+  for (const { id: category } of materialCategories) {
+    const preset = aiTexturePreset(
+      {
+        id: '0b193cf2-d709-4302-ae91-b4c4c09f27ef',
+        method,
+        status: 'completed',
+        category,
+        credits: 15,
+      },
+      category
+    );
+    registerExternalMaterial(preset);
+    const defaults = studioMaterialDefaults(preset.id);
+    expect(defaults.repeats).toBe(1);
+    for (const { id: shape } of aiPreviewModels) {
+      for (const multiplier of [0, 0.5, 1, 2, 6]) {
+        const generated = studioMaterialRenderSettings(
+          preset.id,
+          defaults.relief * multiplier,
+          false,
+          shape
+        );
+        expect(generated.displacement.scale).toBeCloseTo(0.025 * multiplier);
+        expect(generated.normalStrength).toBe(1);
+        expect(generated.displacement.midlevel).toBe(0.5);
+      }
+    }
+  }
+});
+
+it('从选择生成的木材保留原模型规则，布料的单独校准也不变', () => {
+  const baseline = defaultMaterialSettings('wood').relief;
+  expect(
+    studioMaterialRenderSettings('wood', baseline, false, 'table').displacement
+      .scale
+  ).toBe(0.015);
+  expect(
+    studioMaterialRenderSettings('wood', baseline, false, 'sphere').displacement
+      .scale
+  ).toBe(0.05);
+  expect(
+    studioMaterialRenderSettings('wood', baseline, false, 'wall').displacement
+      .scale
+  ).toBe(0.0375);
+  expect(defaultScale('fabric')).toBeCloseTo(0.01025);
 });

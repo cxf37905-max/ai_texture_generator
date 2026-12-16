@@ -372,6 +372,57 @@
     @apply font-sans;
     scroll-behavior: smooth;
   }
+
+  :where(
+      button,
+      [role="button"],
+      [role="tab"],
+      [role="switch"],
+      [role="radio"],
+      [role="checkbox"],
+      select,
+      summary,
+      input:is(
+          [type="button"],
+          [type="submit"],
+          [type="reset"],
+          [type="image"],
+          [type="checkbox"],
+          [type="radio"]
+        )
+    ):not(
+      :disabled,
+      [aria-disabled="true"],
+      [data-disabled=""],
+      [data-disabled="true"]
+    ),
+  input[type="file"]:enabled::file-selector-button {
+    cursor: pointer;
+  }
+}
+
+/* 菜单和下拉选项的组件样式指定了普通箭头，单独覆盖可选项。 */
+:is(
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"]
+  ):not(
+    :disabled,
+    [aria-disabled="true"],
+    [data-disabled=""],
+    [data-disabled="true"]
+  ) {
+  cursor: pointer;
+}
+
+:is(button, [role="button"], [data-slot="button"]):is(
+    :disabled,
+    [aria-disabled="true"],
+    [data-disabled=""],
+    [data-disabled="true"]
+  ):not(.disabled\:cursor-wait) {
+  cursor: not-allowed;
 }
 
 body {

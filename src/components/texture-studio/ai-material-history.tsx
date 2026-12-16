@@ -45,11 +45,12 @@ export function AiMaterialHistory({
         <div>
           <h1 className="text-2xl font-semibold">My Textures</h1>
           <p className="text-muted-foreground mt-1">
-            Your generated textures, ready to preview and download.
+            Track generation progress and open your textures to preview or
+            download.
           </p>
         </div>
         <Button asChild>
-          <LocaleLink href="/#generator">Create a texture</LocaleLink>
+          <LocaleLink href="/#texture-generator">Create a texture</LocaleLink>
         </Button>
       </div>
       {error && (

@@ -2,7 +2,7 @@
 
 import { Button } from '@/components/ui/button';
 import { websiteConfig } from '@/config/website';
-import { useCreditBalance } from '@/hooks/use-credits';
+import { useDisplayedCreditBalance } from '@/hooks/use-credits';
 import { useMounted } from '@/hooks/use-mounted';
 import { LocaleLink } from '@/i18n/navigation';
 import { authClient } from '@/lib/auth-client';
@@ -21,8 +21,7 @@ export function CreditsBalanceButton() {
   const { data: session } = authClient.useSession();
   const currentUser = session?.user;
 
-  // Use TanStack Query hook for credit balance
-  const { data: balance = 0, isLoading } = useCreditBalance(currentUser?.id);
+  const { balance, isLoading } = useDisplayedCreditBalance(currentUser?.id);
 
   if (!mounted) {
     return null;

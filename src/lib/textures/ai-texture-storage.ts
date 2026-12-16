@@ -1,6 +1,6 @@
 import 'server-only';
 import sharp from 'sharp';
-import { aiTextureChannels, type AiTextureMaps } from './ai-texture-types';
+import { isAiTextureFileKey, type AiTextureMaps } from './ai-texture-types';
 import { isFalImageUrl } from './ai-texture-result';
 import { retryTextureStorage } from './retry-texture-storage';
 import { textureR2Storage } from './texture-r2-storage';
@@ -10,13 +10,13 @@ export async function archiveAiTextureMaps(id: string, maps: AiTextureMaps) {
   const deadline = AbortSignal.timeout(120000);
   const storage = textureR2Storage({ signal: deadline, timeout: 10000 });
   const stored = {} as AiTextureMaps;
-  // 逐张保存，避免同时把五张大图留在后台内存中。
-  for (const channel of aiTextureChannels) {
-    if (!isFalImageUrl(maps[channel]))
+  // 逐张保存全部返回图片，避免同时把大图留在后台内存中。
+  for (const [channel, url] of Object.entries(maps)) {
+    if (!isAiTextureFileKey(channel) || !isFalImageUrl(url))
       throw new Error(`无效的生成贴图地址：${channel}`);
     const key = `generations/${id}/${channel}.png`;
     await retryTextureStorage(async () => {
-      const response = await fetch(maps[channel], {
+      const response = await fetch(url, {
         redirect: 'error',
         signal: AbortSignal.any([deadline, AbortSignal.timeout(10000)]),
       });
@@ -47,7 +47,7 @@ export async function archiveAiTextureMaps(id: string, maps: AiTextureMaps) {
 
 export async function readStoredAiTexture(key: string) {
   if (
-    !/^generations\/[0-9a-f-]{36}\/(?:(color|normal|roughness|height|metalness)\.png|thumbnail\.webp)$/.test(
+    !/^generations\/[0-9a-f-]{36}\/(?:(color|normal|roughness|height|metalness|extra_[1-9]\d*)\.png|thumbnail\.webp)$/.test(
       key
     )
   )

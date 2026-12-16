@@ -1,0 +1,1 @@
+ALTER TABLE "texture_generation" ADD COLUMN "resolution" integer DEFAULT 2048 NOT NULL;

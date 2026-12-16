@@ -4,14 +4,17 @@ import {
   getAiTextureImageTypeError,
 } from '@/lib/textures/ai-texture-input-rules';
 
-export function usePreparedTextureImage() {
+export function usePreparedTextureImage(initial?: {
+  file?: File;
+  originalName: string;
+}) {
   const worker = useRef<Worker | null>(null);
-  const [file, setFile] = useState<File>();
-  const [originalName, setOriginalName] = useState('');
+  const [file, setFile] = useState<File | undefined>(initial?.file);
+  const [originalName, setOriginalName] = useState(initial?.originalName ?? '');
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string>();
 
-  // 切换生成方式或离开页面时，停止未完成的本地处理并释放线程。
+  // 表单销毁或离开页面时释放线程；切换 tab 时保留表单和本地图片处理。
   useEffect(() => () => worker.current?.terminate(), []);
 
   function selectImage(selected: File | undefined) {

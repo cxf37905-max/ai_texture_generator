@@ -1,4 +1,5 @@
 import type { useAiTextureGeneration } from './use-ai-texture-generation';
+import type { TextureLoginDraft } from '@/lib/textures/texture-login-draft';
 import { registerExternalMaterial } from '@/lib/textures/external-materials';
 import type { LibraryMaterial } from '@/lib/textures/library-material';
 import { materialCategoryFor } from '@/lib/textures/material-category';
@@ -94,6 +95,7 @@ export function TextureLibrary({
   method,
   changeMethod,
   ai,
+  loginDraft,
 }: {
   portalContainer?: HTMLElement | null;
   preset: ReturnType<typeof getMaterialPreset>;
@@ -104,6 +106,7 @@ export function TextureLibrary({
   method: GenerationMethod;
   changeMethod: (method: GenerationMethod) => void;
   ai: ReturnType<typeof useAiTextureGeneration>;
+  loginDraft?: TextureLoginDraft;
 }) {
   const methodGroupId = useId();
   const { data: catalog, error: catalogError } = useSWR<{
@@ -198,7 +201,7 @@ export function TextureLibrary({
         </div>
       </fieldset>
       <div className="generation-content">
-        {method === 'selection' ? (
+        {method === 'selection' && (
           <>
             {catalogError && (
               <output className="catalog-status">
@@ -243,13 +246,18 @@ export function TextureLibrary({
               />
             </section>
           </>
-        ) : (
-          <TextureGenerationInput
-            key={method}
-            method={method}
-            generation={ai}
-            portalContainer={portalContainer}
-          />
+        )}
+        {generationMethods.map(({ id }) =>
+          id === 'selection' ? null : (
+            <TextureGenerationInput
+              key={`${id}:${loginDraft?.method === id ? 'restored' : 'new'}`}
+              method={id}
+              active={method === id}
+              generation={ai}
+              portalContainer={portalContainer}
+              initialDraft={loginDraft?.method === id ? loginDraft : undefined}
+            />
+          )
         )}
       </div>
     </aside>

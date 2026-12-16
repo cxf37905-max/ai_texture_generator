@@ -17,6 +17,16 @@ const input = {
   prompt: 'Wood planks',
 };
 
+it('仅接受1K和2K，未选择时沿用2K', () => {
+  expect(aiTextureInputSchema.parse(input).resolution).toBe(2048);
+  expect(
+    aiTextureInputSchema.parse({ ...input, resolution: 1024 }).resolution
+  ).toBe(1024);
+  expect(
+    aiTextureInputSchema.safeParse({ ...input, resolution: 4096 }).success
+  ).toBe(false);
+});
+
 it('三种 AI 入口都需要文字，平面图的额外要求会随图片一起提交', () => {
   expect(
     aiTextureInputSchema.safeParse({ ...input, prompt: ' ' }).success

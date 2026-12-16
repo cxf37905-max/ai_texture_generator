@@ -5,17 +5,17 @@ import { materialTextureMapping } from '@/lib/textures/material-texture-mapping'
 export type PreviewPattern = Pick<
   MaterialSettings,
   'repeats' | 'rotation' | 'seed'
->;
+> & { material?: MaterialSettings['material'] };
 
 export function setPreviewTextureTransform(
   matrix: Matrix3,
-  { repeats, rotation, seed }: PreviewPattern,
+  { material, repeats, rotation, seed }: PreviewPattern,
   width: number,
   tiled: boolean,
   height = width
 ) {
   const mapping = materialTextureMapping(
-    { repeats, rotation, seed },
+    { material, repeats, rotation, seed },
     width,
     height
   );

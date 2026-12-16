@@ -806,7 +806,8 @@
   background: var(--th-panel);
 }
 /* 沿用 Magic UI Shine Border 的渐变流动方式，仅显示边框。 */
-.th-pricing-plans [data-slot="card"]::after {
+.th-pricing-plans [data-slot="card"]::after,
+.credits-purchase-plan::after {
   content: "";
   position: absolute;
   inset: -1px;
@@ -834,7 +835,8 @@
   mask-composite: exclude;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .th-pricing-plans [data-slot="card"]::after {
+  .th-pricing-plans [data-slot="card"]::after,
+  .credits-purchase-plan::after {
     animation: th-pricing-shine 14s linear infinite;
   }
 }
@@ -883,6 +885,10 @@
   font-size: 16px;
   font-weight: 550;
   color: var(--foreground);
+}
+.th-pricing-plans [data-slot="plan-credit-note"] {
+  font-size: var(--th-small-size);
+  line-height: 1.6;
 }
 .th-pricing-plans [data-slot="card-footer"] > button {
   min-height: 43px;

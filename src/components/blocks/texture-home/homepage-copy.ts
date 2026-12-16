@@ -1,5 +1,8 @@
 import { websiteConfig } from '@/config/website';
-import { aiTextureCreditCosts } from '@/lib/textures/ai-texture-pricing';
+import {
+  aiTextureCreditCosts,
+  aiTextureCredits,
+} from '@/lib/textures/ai-texture-pricing';
 
 export const textureHomepage = {
   hero: {
@@ -13,7 +16,7 @@ export const textureHomepage = {
     description:
       'Create wood, brick, metal, leather, and fabric textures for props, buildings, clothing, and game environments. Start with a library texture, a description, or an image. Preview your texture on a 3D model, adjust its appearance, and download the maps you need.',
     answer:
-      'AI Texture Generator is an online tool for creating 2K PBR texture maps from text and images. Preview textures on 3D models and download them for Blender, Unity, or Unreal Engine. Texture selection is free and unlimited without an account. Custom AI texture generation uses credits after sign-in.',
+      'AI Texture Generator is an online tool for creating 1K or 2K PBR texture maps from text and images. Preview textures on 3D models and download them for Blender, Unity, or Unreal Engine. Texture selection is free and unlimited without an account. Custom AI texture generation uses credits after sign-in.',
   },
   modes: [
     {
@@ -32,7 +35,7 @@ export const textureHomepage = {
       title: 'Generate textures from text.',
       label: 'From Description',
       description:
-        'Describe the texture you want, including its color, pattern, and surface details. We automatically optimize your prompt before AI texture generation.',
+        'Describe the texture you want, including its color, pattern, and surface details, then choose 1K or 2K. We automatically optimize your prompt before AI texture generation.',
       cost: aiTextureCreditCosts.description,
       access: 'Sign in to generate',
     },
@@ -42,7 +45,7 @@ export const textureHomepage = {
       title: 'Turn one image into a full texture pack.',
       label: 'From Flat Image',
       description:
-        'Upload one front-facing texture image to generate a complete set of 2K PBR maps: base color, normal, roughness, height, and metalness. Add requirements to guide the look you want, then download the texture pack for your 3D project.',
+        'Upload one front-facing texture image and choose 1K or 2K to generate a complete set of PBR maps: base color, normal, roughness, height, and metalness. Add requirements to guide the look you want, then download the texture pack for your 3D project.',
       cost: aiTextureCreditCosts.image,
       access: 'Sign in to generate',
     },
@@ -52,7 +55,7 @@ export const textureHomepage = {
       title: 'Extract a texture from a photo.',
       label: 'From Any Image',
       description:
-        'Upload a photo and describe which surface to use. The same room photo can provide a brick wall texture or a wooden floor texture. Choose the surface you want for each generation and get a complete PBR texture pack.',
+        'Upload a photo and describe which surface to use. The same room photo can provide a brick wall texture or a wooden floor texture. Choose 1K or 2K for each generation and get a complete PBR texture pack.',
       cost: aiTextureCreditCosts.photo,
       access: 'Sign in to generate',
     },
@@ -132,7 +135,7 @@ export const textureHomepage = {
     },
     {
       question: 'How do I generate a texture from an image?',
-      answer: `Use From Flat Image to generate a texture from a front-facing reference image, and add any requirements for the result. Use From Any Image for a scene or photo, and describe which visible surface to use. Flat-image generation costs ${aiTextureCreditCosts.image} credits; photo extraction costs ${aiTextureCreditCosts.photo} credits.`,
+      answer: `Use From Flat Image to generate a texture from a front-facing reference image, and add any requirements for the result. Use From Any Image for a scene or photo, and describe which visible surface to use. Text and flat-image generation cost ${aiTextureCredits('image', 1024)} credits at 1K or ${aiTextureCredits('image', 2048)} credits at 2K. Photo extraction costs ${aiTextureCredits('photo', 1024)} credits at 1K or ${aiTextureCredits('photo', 2048)} credits at 2K.`,
     },
     {
       question: 'What should I write in a texture prompt?',
@@ -147,7 +150,7 @@ export const textureHomepage = {
     {
       question: 'Do I get 2D images or PBR texture maps?',
       answer:
-        'You get 2D texture images that work together as PBR texture maps, describing how a surface looks under light. AI texture generation is set to 2K: 2048 × 2048 pixels, with PNG maps for base color, normal, roughness, height, and metalness. Library textures can have different source resolutions and available maps, including ambient occlusion. You can download the texture images without a software-specific package.',
+        'You get 2D texture images that work together as PBR texture maps, describing how a surface looks under light. Choose 1K (1024 × 1024) or 2K (2048 × 2048) for AI generation, with PNG maps for base color, normal, roughness, height, and metalness. Library textures can have different source resolutions and available maps, including ambient occlusion. You can download all returned texture images without a software-specific package.',
     },
     {
       question: 'Are the textures seamless and ready to tile?',
@@ -188,6 +191,11 @@ export const textureHomepage = {
       question: 'How do monthly and yearly plans differ?',
       answer:
         'Monthly plans are billed each month. Yearly plans are billed once a year at the discounted annual price shown on the pricing page. Both include the same tools and monthly credit allowance for your chosen plan. On a yearly plan, credits are added each month, rather than all twelve months at once.',
+    },
+    {
+      question: 'Do unused credits roll over?',
+      answer:
+        'Yes. Unused subscription credits roll over from month to month instead of resetting at the end of each month. Credits are valid for 365 days from the date they’re added to your account.',
     },
     {
       question: 'How do I cancel my subscription?',

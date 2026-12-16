@@ -197,15 +197,15 @@ function MaterialDownloads() {
       <div className="th-section-heading">
         <div>
           <h2 id="texture-download-title">
-            2K PBR texture maps,{' '}
+            1K and 2K PBR texture maps,{' '}
             <span className="th-heading-accent">ready for your project.</span>
           </h2>
         </div>
         <p>
           PBR texture maps work together to describe how a surface looks under
-          light. AI-generated textures are 2K, or 2048 × 2048 pixels. Inspect
-          the 2D maps alongside the 3D preview, then download the available
-          files.
+          light. Choose 1K (1024 × 1024) or 2K (2048 × 2048) for AI generation.
+          Inspect the 2D maps alongside the 3D preview, then download the
+          available files.
         </p>
       </div>
       <div className="th-download-layout">

@@ -24,7 +24,7 @@ export const BottomLink = ({ href, label, onAction }: BottomLinkProps) => {
       }
       className={cn(
         buttonVariants({ variant: 'link', size: 'sm' }),
-        'font-normal w-full text-muted-foreground hover:underline underline-offset-4 hover:text-primary'
+        'font-medium w-full text-primary underline underline-offset-4 hover:text-primary/80'
       )}
     >
       {label}

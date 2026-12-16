@@ -66,6 +66,9 @@ export interface StorageProvider {
    */
   uploadFile(params: UploadFileParams): Promise<UploadFileResult>;
 
+  /** 由服务端读取私有存储中的文件，找不到时返回 null。 */
+  readFile(key: string): Promise<ArrayBuffer | null>;
+
   /**
    * Delete a file from storage
    */

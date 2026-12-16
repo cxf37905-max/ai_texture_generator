@@ -9,6 +9,7 @@ interface CheckoutButtonProps {
   planId: string;
   priceId: string;
   metadata?: Record<string, string>;
+  beforeCheckout?: () => Promise<void>;
   variant?:
     | 'default'
     | 'outline'
@@ -35,6 +36,7 @@ export function CheckoutButton({
   planId,
   priceId,
   metadata,
+  beforeCheckout,
   variant,
   size,
   className,
@@ -43,6 +45,7 @@ export function CheckoutButton({
   const t = useTranslations('PricingPage.CheckoutButton');
 
   const handleCheckout = async (mergedMetadata: Record<string, string>) => {
+    await beforeCheckout?.();
     const result = await createCheckoutAction({
       userId,
       planId,

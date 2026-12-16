@@ -70,3 +70,6 @@ export const deleteFile = async (key: string): Promise<void> => {
   const provider = getStorageProvider();
   return provider.deleteFile(key);
 };
+
+export const readFile = (key: string): Promise<ArrayBuffer | null> =>
+  getStorageProvider().readFile(key);

@@ -1,6 +1,6 @@
 import 'server-only';
-import { aiTextureCreditCosts } from './ai-texture-pricing';
-import type { AiTextureMethod } from './ai-texture-types';
+import { aiTextureCreditCosts, aiTextureCredits } from './ai-texture-pricing';
+import type { AiTextureMethod, AiTextureResolution } from './ai-texture-types';
 
 export const aiTextureEndpoints = {
   description: 'fal-ai/patina/material',
@@ -8,8 +8,11 @@ export const aiTextureEndpoints = {
   photo: 'fal-ai/patina/material/extract',
 } as const;
 
-export function aiTextureCost(method: AiTextureMethod) {
-  return aiTextureCreditCosts[method];
+export function aiTextureCost(
+  method: AiTextureMethod,
+  resolution: AiTextureResolution = 2048
+) {
+  return aiTextureCredits(method, resolution);
 }
 
 export function aiTexturePrices() {

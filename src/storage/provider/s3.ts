@@ -148,6 +148,8 @@ export class S3Provider implements StorageProvider {
         // Use custom domain if provided
         url = `${publicUrl.replace(/\/$/, '')}/${key}`;
         console.log('uploadFile, public url', url);
+      } else if (sanitizedFolder === 'avatars') {
+        url = `/api/storage/avatars/${uniqueFilename}`;
       } else {
         // For s3mini, we construct the URL manually
         // Since bucket is included in endpoint, we just append the key
@@ -172,9 +174,12 @@ export class S3Provider implements StorageProvider {
     }
   }
 
-  /**
-   * Delete a file from S3
-   */
+  /** 读取私有文件；文件不存在时返回 null。 */
+  public async readFile(key: string): Promise<ArrayBuffer | null> {
+    return this.getS3Client().getObjectArrayBuffer(key);
+  }
+
+  /** 删除存储中的指定文件。 */
   public async deleteFile(key: string): Promise<void> {
     try {
       const s3 = this.getS3Client();

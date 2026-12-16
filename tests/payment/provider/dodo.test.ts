@@ -433,6 +433,14 @@ import {
 } from '@/credits/distribute';
 import { getYearlyCreditPeriods } from '@/credits/yearly-credit-periods';
 import {
+  chargeGenerationCredits,
+  settleGenerationCredits,
+} from '@/credits/generation-credits';
+import {
+  refundFailedGeneration,
+  reverseCreditConsumption,
+} from '@/credits/consumption-reversal';
+import {
   consumedCreditRefundAmount,
   subscriptionPurchasedCredits,
   summarizeOrderCredits,
@@ -3143,6 +3151,324 @@ describe('真实消耗计数与月付年付退款回归', () => {
       grants().find((entry) => entry.type === 'REGISTER_GIFT')
     ).toMatchObject({ consumedAmount: 0, remainingAmount: 50 });
     expect(balance()).toBe(120);
+  });
+});
+
+describe('通用生成失败返还与原扣分撤销', () => {
+  async function grantForFailure(
+    paymentId = 'pay-failure',
+    amount = 200,
+    expireDays = 30
+  ) {
+    await addCredits({
+      userId: 'user-1',
+      amount,
+      expireDays,
+      type: 'SUBSCRIPTION_RENEWAL',
+      description: '原付款积分',
+      paymentId,
+      idempotencyKey: `grant:${paymentId}`,
+    });
+    return grants().find((entry) => entry.paymentId === paymentId)!;
+  }
+  const charge = (amount = 20, key = 'video:task-1') =>
+    consumeCredits({
+      userId: 'user-1',
+      amount,
+      description: '视频生成扣分',
+      idempotencyKey: key,
+    });
+  const reverse = (key = 'video:task-1') =>
+    refundFailedGeneration({
+      userId: 'user-1',
+      consumptionKey: key,
+    });
+
+  it('视频等生成任务复用统一入口，重发不重扣，确认失败只撤销一次', async () => {
+    await grantForFailure();
+    const input = { userId: 'user-1', taskId: 'video-task', credits: 20 };
+    await chargeGenerationCredits(input);
+    await chargeGenerationCredits(input);
+    expect(balance()).toBe(180);
+    expect(await settleGenerationCredits({ ...input, status: 'failed' })).toBe(
+      true
+    );
+    expect(await settleGenerationCredits({ ...input, status: 'failed' })).toBe(
+      false
+    );
+    expect(balance()).toBe(200);
+    expect(
+      summarizeOrderCredits(
+        fixtures.state.creditTransaction as any,
+        'pay-failure'
+      ).consumed
+    ).toBe(0);
+  });
+
+  it.each([
+    'pending',
+    'processing',
+    'succeeded',
+    'unknown',
+  ] as const)('%s 不会返还，超时断网不会提前撤销扣分', async (status) => {
+    await grantForFailure();
+    const input = { userId: 'user-1', taskId: 'video-task', credits: 20 };
+    await chargeGenerationCredits(input);
+    expect(await settleGenerationCredits({ ...input, status })).toBe(false);
+    expect(balance()).toBe(180);
+    expect(
+      fixtures.state.creditTransaction.filter((row) => row.type === 'REFUND')
+    ).toHaveLength(0);
+  });
+
+  it('拒绝未识别状态和没有扣分记录的失败任务', async () => {
+    await grantForFailure();
+    await expect(
+      settleGenerationCredits({
+        userId: 'user-1',
+        taskId: 'none',
+        status: 'timeout' as any,
+      })
+    ).rejects.toThrow();
+    await expect(
+      settleGenerationCredits({
+        userId: 'user-1',
+        taskId: 'none',
+        status: 'failed',
+      })
+    ).rejects.toThrow('找不到');
+    expect(balance()).toBe(200);
+  });
+
+  it('失败撤销原批次用量和余额，保留有效期，重复失败只还一次', async () => {
+    const original = await grantForFailure();
+    const expiry = original.expirationDate;
+    await charge();
+    const usage = fixtures.state.creditTransaction.find(
+      (row) => row.type === 'USAGE'
+    )!;
+    expect(usage.consumedGrants).toEqual({ [original.id]: 20 });
+    expect(await reverse()).toBe(true);
+    expect(await reverse()).toBe(false);
+    expect(original).toMatchObject({
+      consumedAmount: 0,
+      remainingAmount: 200,
+      expirationDate: expiry,
+    });
+    expect(balance()).toBe(200);
+    const entry = fixtures.state.creditTransaction.find(
+      (row) => row.idempotencyKey === `consumption-reversal:${usage.id}`
+    )!;
+    expect(entry).toMatchObject({ amount: 20, remainingAmount: 0 });
+    expect(entry.paymentId).toBeUndefined();
+    const summary = summarizeOrderCredits(
+      fixtures.state.creditTransaction as any,
+      'pay-failure'
+    );
+    expect(summary).toMatchObject({
+      granted: 200,
+      consumed: 0,
+      remaining: 200,
+    });
+    expect(consumedCreditRefundAmount(990, 200, summary.consumed, 0, 990)).toBe(
+      990
+    );
+    // 返还流水不是新额度，后续只能花原批次的200积分。
+    await charge(200, 'second-task');
+    await expect(charge(1, 'third-task')).rejects.toThrow('Insufficient');
+  });
+
+  it('一次任务跨月付、年付和赠送批次，逐笔恢复且不抹掉其他成功任务的消耗', async () => {
+    const month = await grantForFailure('pay-month', 30, 10);
+    const year = await grantForFailure('pay-year', 40, 20);
+    await addCredits({
+      userId: 'user-1',
+      amount: 50,
+      type: 'REGISTER_GIFT',
+      description: '赠送',
+      idempotencyKey: 'gift',
+    });
+    await charge(80);
+    await charge(10, 'successful-task');
+    await reverse();
+    expect(month).toMatchObject({ consumedAmount: 0, remainingAmount: 30 });
+    expect(year).toMatchObject({ consumedAmount: 0, remainingAmount: 40 });
+    expect(grants().find((row) => row.type === 'REGISTER_GIFT')).toMatchObject({
+      consumedAmount: 10,
+      remainingAmount: 40,
+    });
+    expect(balance()).toBe(110);
+  });
+
+  it('原积分已过期时还原订单用量，但不延长有效期或恢复可用余额', async () => {
+    const original = await grantForFailure('pay-failure', 200, 1);
+    await charge();
+    vi.setSystemTime(new Date('2026-04-04T12:00:00Z'));
+    await processExpiredCreditsForUsers(['user-1']);
+    await reverse();
+    await reverse();
+    expect(original).toMatchObject({ consumedAmount: 0, remainingAmount: 0 });
+    expect(balance()).toBe(0);
+    expect(
+      fixtures.state.creditTransaction.filter((row) =>
+        row.idempotencyKey?.endsWith(':expired')
+      )
+    ).toHaveLength(1);
+    const summary = summarizeOrderCredits(
+      fixtures.state.creditTransaction as any,
+      'pay-failure'
+    );
+    expect(consumedCreditRefundAmount(990, 200, summary.consumed, 0, 990)).toBe(
+      990
+    );
+    await processExpiredCreditsForUsers(['user-1']);
+    expect(balance()).toBe(0);
+  });
+
+  it.each([
+    'month',
+    'year',
+  ] as const)('%s 失败撤销后现金退款，恢复的积分仍由原订单完整回收', async (interval) => {
+    const record = seed();
+    Object.assign(record, {
+      invoiceId: 'pay-failure',
+      paid: true,
+      status: 'active',
+      interval,
+    });
+    await grantForFailure();
+    await charge();
+    await reverse();
+    await settlePaymentRefund({
+      provider: 'dodo',
+      refundId: 'ref-failure',
+      record: record as any,
+      paymentId: 'pay-failure',
+      originalAmount: 990,
+      refundedAmount: 990,
+    });
+    expect(balance()).toBe(0);
+    expect(
+      summarizeOrderCredits(
+        fixtures.state.creditTransaction as any,
+        'pay-failure'
+      )
+    ).toMatchObject({ consumed: 0, remaining: 0, refunded: 200 });
+  });
+
+  it('现金退款先完成，之后生成失败撤销也不能让已退款积分复活', async () => {
+    const record = seed();
+    Object.assign(record, {
+      invoiceId: 'pay-failure',
+      paid: true,
+      status: 'active',
+    });
+    await grantForFailure();
+    await charge();
+    await settlePaymentRefund({
+      provider: 'dodo',
+      refundId: 'ref-first',
+      record: record as any,
+      paymentId: 'pay-failure',
+      originalAmount: 990,
+      refundedAmount: 990,
+    });
+    expect(balance()).toBe(0);
+    await reverse();
+    expect(balance()).toBe(0);
+    expect(
+      summarizeOrderCredits(
+        fixtures.state.creditTransaction as any,
+        'pay-failure'
+      )
+    ).toMatchObject({ consumed: 0, remaining: 0, refunded: 200 });
+  });
+
+  it.each([
+    'submitting',
+    'pending',
+    'review',
+    'unknown',
+  ])('原订单现金退款为%s时暂缓撤销，结算后可重试', async (status) => {
+    await grantForFailure();
+    await charge();
+    fixtures.state.paymentRefundRequest.push({
+      id: 'pending-refund',
+      userId: 'user-1',
+      paymentId: 'pay-failure',
+      status,
+    });
+    await expect(reverse()).rejects.toThrow('正在退款');
+    expect(balance()).toBe(180);
+    expect(
+      grants().find((row) => row.paymentId === 'pay-failure')!.consumedAmount
+    ).toBe(20);
+    fixtures.state.paymentRefundRequest[0].status = 'failed';
+    await reverse();
+    expect(balance()).toBe(200);
+  });
+
+  it('普通取消续费不阻止失败返还，其他用户不能撤销本人的扣分', async () => {
+    const record = seed();
+    Object.assign(record, {
+      invoiceId: 'pay-failure',
+      cancelAtPeriodEnd: true,
+      status: 'active',
+      paid: true,
+    });
+    await grantForFailure();
+    await charge();
+    await expect(
+      reverseCreditConsumption({
+        userId: 'other-user',
+        consumptionKey: 'video:task-1',
+      })
+    ).rejects.toThrow('找不到');
+    expect(balance()).toBe(180);
+    await reverse();
+    expect(balance()).toBe(200);
+    expect(record).toMatchObject({
+      cancelAtPeriodEnd: true,
+      status: 'active',
+      paid: true,
+    });
+  });
+
+  it.each([
+    null,
+    {},
+    { missing: 20 },
+    { wrong: 19 },
+  ])('拒绝缺失或错误的原扣分明细，不能凭空返还：%j', async (details) => {
+    await grantForFailure();
+    await charge();
+    fixtures.state.creditTransaction.find(
+      (row) => row.type === 'USAGE'
+    )!.consumedGrants = details;
+    await expect(reverse()).rejects.toThrow();
+    expect(balance()).toBe(180);
+    expect(
+      fixtures.state.creditTransaction.filter((row) => row.type === 'REFUND')
+    ).toHaveLength(0);
+  });
+
+  it('返还记账出错时原批次、订单用量和余额一起回滚，再次执行只返还一次', async () => {
+    await grantForFailure();
+    await charge();
+    const insert = vi
+      .spyOn(fixtures.db, 'insert')
+      .mockImplementationOnce(() => {
+        throw new Error('返还记录写入失败');
+      });
+    await expect(reverse()).rejects.toThrow('返还记录写入失败');
+    insert.mockRestore();
+    expect(balance()).toBe(180);
+    expect(
+      grants().find((row) => row.paymentId === 'pay-failure')
+    ).toMatchObject({ consumedAmount: 20, remainingAmount: 180 });
+    await reverse();
+    await reverse();
+    expect(balance()).toBe(200);
   });
 });
 

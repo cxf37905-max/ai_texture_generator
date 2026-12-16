@@ -13,7 +13,6 @@ import { useCurrentUser } from '@/hooks/use-current-user';
 import { useMounted } from '@/hooks/use-mounted';
 import { LocaleLink, useLocalePathname } from '@/i18n/navigation';
 import { formatPrice } from '@/lib/formatter';
-import { aiTextureCreditCosts } from '@/lib/textures/ai-texture-pricing';
 import { cn } from '@/lib/utils';
 import { Routes } from '@/routes';
 import {
@@ -202,12 +201,15 @@ export function PricingCard({
                 <p className="text-base font-medium text-foreground">
                   {t('monthlyCredits', { credits: monthlyCredits })}
                 </p>
-                <p>
-                  {t('descriptionGenerations', {
-                    count: Math.floor(
-                      monthlyCredits / aiTextureCreditCosts.description
-                    ),
-                  })}
+                <p
+                  data-slot="plan-credit-note"
+                  className="text-xs font-normal leading-relaxed text-muted-foreground"
+                >
+                  {plan.credits.expireDays
+                    ? t('creditValidityAndRollover', {
+                        days: plan.credits.expireDays,
+                      })
+                    : t('creditsDoNotExpire')}
                 </p>
               </>
             ) : (

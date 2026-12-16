@@ -49,6 +49,8 @@ interface LoginWrapperProps {
   callbackUrl?: string;
   initialView?: 'login' | 'register';
   portalContainer?: HTMLElement | null;
+  beforeOpen?: () => Promise<boolean>;
+  onOpenChange?: (open: boolean) => void;
 }
 
 export const LoginWrapper = ({
@@ -58,6 +60,8 @@ export const LoginWrapper = ({
   callbackUrl,
   initialView = 'login',
   portalContainer,
+  beforeOpen,
+  onOpenChange,
 }: LoginWrapperProps) => {
   const router = useLocaleRouter();
   const pathname = useLocalePathname();
@@ -87,7 +91,17 @@ export const LoginWrapper = ({
 
   if (mode === 'modal') {
     function updateModalOpen(open: boolean) {
+      if (open && beforeOpen) {
+        void beforeOpen().then((ready) => {
+          if (ready) {
+            setIsModalOpen(true);
+            onOpenChange?.(true);
+          }
+        });
+        return;
+      }
       setIsModalOpen(open);
+      onOpenChange?.(open);
       if (!open) setAuthView(initialView);
     }
     const onAuthenticated =

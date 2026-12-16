@@ -1,6 +1,6 @@
 import type { ExternalMaterial } from './external-materials';
 import type { AiTextureJob } from './ai-texture-types';
-import { aiTextureChannels } from './ai-texture-types';
+import { aiTextureChannels, isAiTextureFileKey } from './ai-texture-types';
 import type { MaterialCategory } from './material-categories';
 
 const families: Record<MaterialCategory, string> = {
@@ -23,10 +23,14 @@ export function aiTexturePreset(
   category: MaterialCategory
 ): ExternalMaterial {
   const id = `ai_${job.id.replaceAll('-', '')}`;
-  const files = aiTextureChannels.map((channel) => ({
-    name: `Material_${channel === 'color' ? 'BaseColor' : channel}.png`,
-    url: `/api/texture-generation/${job.id}/maps/${channel}`,
-  }));
+  const files = (job.mapKeys ?? aiTextureChannels)
+    .filter(isAiTextureFileKey)
+    .map((channel) => ({
+      name: channel.startsWith('extra_')
+        ? `Material_${channel}_Ref.png`
+        : `Material_${channel === 'color' ? 'BaseColor' : channel}.png`,
+      url: `/api/texture-generation/${job.id}/maps/${channel}`,
+    }));
   return {
     id: `external:${id}`,
     asset: `external-${id}`,

@@ -4,6 +4,7 @@ import { LoginWrapper } from '@/components/auth/login-wrapper';
 import { BrandWordmark } from '@/components/layout/brand-wordmark';
 import Container from '@/components/layout/container';
 import { CreditsBalanceButton } from '@/components/layout/credits-balance-button';
+import { MyTexturesButton } from '@/components/layout/my-textures-button';
 import { Logo } from '@/components/layout/logo';
 import { ModeSwitcher } from '@/components/layout/mode-switcher';
 import { NavbarMobile } from '@/components/layout/navbar-mobile';
@@ -56,18 +57,18 @@ export function Navbar({ scroll = true }: NavBarProps) {
           {/* desktop navbar */}
           <nav
             aria-label="Main navigation"
-            className="hidden lg:flex lg:items-center lg:justify-between lg:gap-4"
+            className="hidden lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-4"
           >
             <NavbarPageLink
               href={Routes.Root}
               aria-label="Home"
-              className="flex items-center gap-2 shrink-0"
+              className="flex items-center gap-2 justify-self-start"
             >
               <Logo />
               <BrandWordmark name={t('Metadata.name')} />
             </NavbarPageLink>
 
-            <div className="flex flex-1 justify-center">
+            <div className="flex">
               {homepageNavigation.map(({ key, section }) => (
                 <TextureGeneratorLink
                   key={key}
@@ -79,7 +80,13 @@ export function Navbar({ scroll = true }: NavBarProps) {
               ))}
             </div>
 
-            <div className="flex shrink-0 items-center gap-3">
+            <div className="flex items-center gap-3 justify-self-end">
+              {currentUser && (
+                <MyTexturesButton
+                  key={currentUser.id}
+                  userId={currentUser.id}
+                />
+              )}
               {currentUser && <CreditsBalanceButton />}
               <ModeSwitcher />
               <LocaleSwitcher />

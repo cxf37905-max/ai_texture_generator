@@ -2,6 +2,7 @@ import { consumeCreditsAction } from '@/actions/consume-credits';
 import { checkPaymentSyncAction } from '@/actions/check-payment-sync';
 import { getCreditBalanceAction } from '@/actions/get-credit-balance';
 import { getCreditStatsAction } from '@/actions/get-credit-stats';
+import { useGenerationBalance } from '@/stores/generation-balance';
 import { getCreditTransactionsAction } from '@/actions/get-credit-transactions';
 import {
   keepPreviousData,
@@ -68,6 +69,17 @@ export function useCreditBalance(
     enabled: !!userId && (options?.enabled ?? true),
     refetchInterval: options?.refetchInterval ?? false,
   });
+}
+
+export function useDisplayedCreditBalance(userId: string | undefined) {
+  const { data, isLoading } = useCreditBalance(userId);
+  const preview = useGenerationBalance((state) =>
+    userId ? state[userId]?.remaining : undefined
+  );
+  return {
+    balance: Math.max(0, preview ?? data ?? 0),
+    isLoading: preview === undefined && isLoading,
+  };
 }
 
 // Hook to fetch credit statistics

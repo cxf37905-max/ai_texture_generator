@@ -187,12 +187,13 @@ export function TextureExportGuide() {
           <span>01</span>
           <h3>Check seamless texture tiling</h3>
           <p>
-            A 2K texture is 2048 × 2048 pixels. Repeating it more often on a
-            model does not make the image larger or add more pixels. It changes
-            how much of the surface each repeat covers. Check a large area for
-            visible joins and repeating marks. A seamless texture should have no
-            visible join at its tile edges. Judge your texture at the distance
-            players or viewers will actually see it.
+            Choose 1K (1024 × 1024) or 2K (2048 × 2048) for AI generation.
+            Repeating a texture more often on a model does not make the image
+            larger or add more pixels. It changes how much of the surface each
+            repeat covers. Check a large area for visible joins and repeating
+            marks. A seamless texture should have no visible join at its tile
+            edges. Judge your texture at the distance players or viewers will
+            actually see it.
           </p>
         </article>
         <article>

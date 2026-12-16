@@ -48,6 +48,8 @@ it('单个后台准备失败不会破坏当前模型，用户选择时可以重�
   );
   const ready = vi.fn();
   await cache.preload(ready);
-  expect(ready).toHaveBeenCalledWith('table', false);
-  await expect(cache.get('table')).resolves.toBeDefined();
+  const first = aiPreviewModels[0].id;
+  expect(ready).toHaveBeenCalledWith(first, false);
+  await expect(cache.get(first)).resolves.toBeDefined();
+  expect(create).toHaveBeenCalledTimes(aiPreviewModels.length + 1);
 });

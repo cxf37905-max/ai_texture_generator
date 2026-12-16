@@ -38,16 +38,8 @@ import {
   refundDetailsPrefix,
 } from './refund-credit-details';
 
-type CreditDatabase = Awaited<ReturnType<typeof getDb>>;
-export type CreditDatabaseTransaction = Parameters<
-  Parameters<CreditDatabase['transaction']>[0]
->[0];
-
-async function lockUserCredits(tx: CreditDatabaseTransaction, userId: string) {
-  await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${userId}, 0))`
-  );
-}
+import { lockUserCredits, type CreditDatabaseTransaction } from './credit-lock';
+export type { CreditDatabaseTransaction } from './credit-lock';
 
 function getMonthlyCreditKey(type: string, userId: string, date = new Date()) {
   const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
@@ -442,6 +434,7 @@ async function saveCreditTransaction(
     paymentId,
     idempotencyKey,
     expirationDate,
+    consumedGrants,
   }: {
     userId: string;
     type: string;
@@ -450,6 +443,7 @@ async function saveCreditTransaction(
     paymentId?: string;
     idempotencyKey?: string;
     expirationDate?: Date;
+    consumedGrants?: Record<string, number>;
   }
 ) {
   if (!userId || !type || !description) {
@@ -479,6 +473,7 @@ async function saveCreditTransaction(
       paymentId,
       idempotencyKey,
       expirationDate,
+      consumedGrants,
       createdAt: new Date(),
       updatedAt: new Date(),
     })
@@ -710,10 +705,12 @@ export async function consumeCredits({
     )
       throw new Error('部分积分正在退款处理中，暂时不能使用这些积分');
     let remainingToDeduct = amount;
+    const consumedGrants: Record<string, number> = {};
     for (const transaction of spendable) {
       if (remainingToDeduct <= 0) break;
       const remainingAmount = transaction.remainingAmount ?? 0;
       const deductFromThis = Math.min(remainingAmount, remainingToDeduct);
+      consumedGrants[transaction.id] = deductFromThis;
       await tx
         .update(creditTransaction)
         .set({
@@ -742,6 +739,7 @@ export async function consumeCredits({
       amount: -amount,
       description,
       idempotencyKey,
+      consumedGrants,
     });
   };
   if (transaction) return consumeInTransaction(transaction);

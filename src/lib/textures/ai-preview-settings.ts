@@ -5,9 +5,9 @@ import {
 } from './material-presets';
 
 export const aiPreviewModels = [
+  { id: 'wall', label: 'Pedestal' },
   { id: 'table', label: 'Box' },
   { id: 'sphere', label: 'Sphere' },
-  { id: 'wall', label: 'Pedestal' },
   { id: 'cube', label: 'Rock' },
   { id: 'clothing', label: 'Jacket' },
   { id: 'furniture', label: 'Chair' },

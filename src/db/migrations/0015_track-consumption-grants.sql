@@ -1,0 +1,1 @@
+ALTER TABLE "credit_transaction" ADD COLUMN "consumed_grants" jsonb;

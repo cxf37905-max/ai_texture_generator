@@ -9,6 +9,8 @@ import {
   publicAiTextureJob,
 } from '@/lib/textures/ai-texture-jobs';
 import { aiTexturePrices } from '@/lib/textures/ai-texture-config';
+import { retryTexturePreparation } from '@/lib/textures/retry-texture-preparation';
+import { DuplicateAiTextureError } from '@/lib/textures/duplicate-ai-texture-error';
 import {
   AI_TEXTURE_FILE_SIZE_ERROR,
   AI_TEXTURE_MAX_UPLOAD_SIZE,
@@ -24,7 +26,7 @@ export function GET() {
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession(request);
+  const session = await retryTexturePreparation(() => requireSession(request));
   if (!session) return unauthorizedResponse();
   if (request.headers.get('origin') !== new URL(request.url).origin)
     return NextResponse.json(
@@ -43,6 +45,9 @@ export async function POST(request: Request) {
   const parsed = aiTextureInputSchema.safeParse({
     id: form.get('id'),
     method: form.get('method'),
+    resolution: form.has('resolution')
+      ? Number(form.get('resolution'))
+      : undefined,
     category: form.get('category'),
     prompt: form.get('prompt') ?? '',
   });
@@ -62,9 +67,19 @@ export async function POST(request: Request) {
     );
   }
   try {
-    const job = await createAiTextureJob(session.user.id, parsed.data, file);
+    const job = await createAiTextureJob(
+      session.user.id,
+      parsed.data,
+      file,
+      form.get('allowDuplicate') === 'true'
+    );
     return NextResponse.json(publicAiTextureJob(job), { status: 202 });
   } catch (error) {
+    if (error instanceof DuplicateAiTextureError)
+      return NextResponse.json(
+        { code: 'DUPLICATE_GENERATION', error: error.message },
+        { status: 409 }
+      );
     if (
       error instanceof Error &&
       error.message.startsWith('Insufficient credits')

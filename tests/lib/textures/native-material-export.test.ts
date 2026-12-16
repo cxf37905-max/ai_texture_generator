@@ -9,6 +9,12 @@ import {
 import { readPngRaster, writePngRaster } from '@/lib/textures/png-raster';
 import { readBlenderSettings } from '@/lib/textures/read-blender-settings';
 import { gltfTextureTransform } from '@/lib/textures/material-texture-mapping';
+import { aiTexturePreset } from '@/lib/textures/ai-texture-preset';
+import { registerExternalMaterial } from '@/lib/textures/external-materials';
+import {
+  studioMaterialDefaults,
+  studioMaterialRenderSettings,
+} from '@/lib/textures/studio-material-profile';
 
 const pixels = new Uint8ClampedArray([128, 128, 128, 255]);
 const image = writePngRaster({
@@ -66,6 +72,45 @@ beforeEach(() => {
   );
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it('AI默认仍为1×，下载记录与原2×相同的铺法，图片字节保持不变', async () => {
+  const preset = aiTexturePreset(
+    {
+      id: '0b193cf2-d709-4302-ae91-b4c4c09f27ef',
+      method: 'description',
+      status: 'completed',
+      category: 'wood',
+      credits: 15,
+    },
+    'wood'
+  );
+  registerExternalMaterial(preset);
+  const settings = studioMaterialDefaults(preset.id);
+  expect(settings.repeats).toBe(1);
+  const archive = await createMaterialDownload(
+    {
+      ...result,
+      renderSettings: studioMaterialRenderSettings(
+        preset.id,
+        settings.relief,
+        true,
+        'sphere'
+      ),
+    },
+    settings,
+    'textures'
+  );
+  const files = unzipSync(new Uint8Array(await archive.arrayBuffer()));
+  const metadata = JSON.parse(strFromU8(files['material.json']));
+  expect(metadata.adjustments.values.repeats).toBe(1);
+  expect(metadata.renderSettings.textureMapping.scale).toEqual([2, 2]);
+  expect(metadata.renderSettings.displacement.scale).toBe(0.025);
+  expect(metadata.adjustments.bakedIntoImages).toBe(false);
+  for (const bytes of Object.entries(files)
+    .filter(([name]) => name.endsWith('.png'))
+    .map(([, bytes]) => bytes))
+    expect(bytes).toEqual(image);
+});
 
 it.each([
   'textures',

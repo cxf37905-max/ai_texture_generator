@@ -39,8 +39,8 @@ export function AiMaterialDetail({ initial }: { initial: AiTextureJob }) {
       ) : (
         <output className="block rounded-xl border p-12 text-center">
           {job.status === 'failed'
-            ? job.error
-            : 'Generation may take a few minutes.'}
+            ? 'Generation failed. Please try again.'
+            : 'Generating, this may take a few minutes…'}
         </output>
       )}
     </div>

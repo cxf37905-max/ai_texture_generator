@@ -16,7 +16,7 @@ const images = ['basecolor', 'normal', 'roughness', 'height', 'metalness'].map(
 );
 
 describe('AI 材质返回值和现有预览对接', () => {
-  it('按通道名称识别配套图，忽略参考图及接口返回顺序', () => {
+  it('按通道名称识别配套图，并保留额外的原始生成图', () => {
     const maps = parseAiTextureMaps({
       images: [
         { url: 'https://v3b.fal.media/files/reference.png' },
@@ -24,7 +24,28 @@ describe('AI 材质返回值和现有预览对接', () => {
       ],
     });
     expect(maps.color).toContain('/basecolor.png');
-    expect(Object.keys(maps)).toHaveLength(5);
+    expect(maps.extra_1).toBe('https://v3b.fal.media/files/reference.png');
+    expect(Object.keys(maps)).toHaveLength(6);
+  });
+  it('额外类型和同类型的第二张图片都保留，不覆盖预览贴图', () => {
+    const maps = parseAiTextureMaps({
+      images: [
+        ...images,
+        { map_type: 'occlusion', url: 'https://fal.media/ao.png' },
+        { map_type: 'basecolor', url: 'https://fal.media/second.png' },
+      ],
+    });
+    expect(maps.color).toBe(images[0].url);
+    expect(maps.extra_1).toBe('https://fal.media/ao.png');
+    expect(maps.extra_2).toBe('https://fal.media/second.png');
+    expect(Object.keys(maps)).toHaveLength(7);
+  });
+  it('额外图片也必须通过平台图片地址检查', () => {
+    expect(() =>
+      parseAiTextureMaps({
+        images: [...images, { url: 'https://evil.example/original.png' }],
+      })
+    ).toThrow();
   });
   it('缺少贴图时拒绝冒充完整材质', () => {
     expect(() => parseAiTextureMaps({ images: images.slice(1) })).toThrow(
@@ -49,6 +70,15 @@ describe('AI 材质返回值和现有预览对接', () => {
         method: 'description',
         credits: 2,
         category: 'fabric',
+        mapKeys: [
+          'color',
+          'normal',
+          'roughness',
+          'height',
+          'metalness',
+          'extra_1',
+          'extra_2',
+        ],
       },
       'fabric'
     );
@@ -60,6 +90,7 @@ describe('AI 材质返回值和现有预览对接', () => {
     expect(
       material.sourceManifest.files
         ?.map((file) => identifyMaterialMap(file.name).channel)
+        .filter(Boolean)
         .sort()
     ).toEqual(['color', 'height', 'metalness', 'normal', 'roughness']);
     expect(
@@ -67,5 +98,11 @@ describe('AI 材质返回值和现有预览对接', () => {
         file.url.startsWith('/api/texture-generation/')
       )
     ).toBe(true);
+    expect(material.sourceManifest.files).toHaveLength(7);
+    expect(
+      material.sourceManifest.files?.filter(
+        (file) => identifyMaterialMap(file.name).label === 'Reference image'
+      )
+    ).toHaveLength(2);
   });
 });

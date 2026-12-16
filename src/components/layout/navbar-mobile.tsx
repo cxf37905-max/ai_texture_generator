@@ -2,6 +2,7 @@
 
 import { BrandWordmark } from '@/components/layout/brand-wordmark';
 import { CreditsBalanceButton } from '@/components/layout/credits-balance-button';
+import { MyTexturesButton } from '@/components/layout/my-textures-button';
 import LocaleSelector from '@/components/layout/locale-selector';
 import { Logo } from '@/components/layout/logo';
 import { ModeSwitcherHorizontal } from '@/components/layout/mode-switcher-horizontal';
@@ -64,7 +65,10 @@ export function NavbarMobile({
           <BrandWordmark name={t('Metadata.name')} />
         </NavbarPageLink>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2">
+          {currentUser && (
+            <MyTexturesButton key={currentUser.id} userId={currentUser.id} />
+          )}
           {currentUser && <CreditsBalanceButton />}
           {showAccountPlaceholder ? (
             <Skeleton className="size-8 rounded-full" />

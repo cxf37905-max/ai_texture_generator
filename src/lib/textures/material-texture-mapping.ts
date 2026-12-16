@@ -9,15 +9,20 @@ export interface MaterialTextureMapping {
 // 从左下角读取模型坐标，依次缩放、绕原点旋转、偏移；图片内容保持原样。
 export function materialTextureMapping(
   {
+    material,
     repeats,
     rotation,
     seed,
-  }: Pick<MaterialSettings, 'repeats' | 'rotation' | 'seed'>,
+  }: Pick<MaterialSettings, 'repeats' | 'rotation' | 'seed'> & {
+    material?: MaterialSettings['material'];
+  },
   width: number,
   height = width
 ): MaterialTextureMapping {
-  const x = repeats * Math.max(1, height / width);
-  const y = repeats * Math.max(1, width / height);
+  // AI 材质界面的 1× 对应原来的 2× 铺图密度，不改变滑杆数值和原图。
+  const density = material?.startsWith('external:ai_') ? 2 : 1;
+  const x = repeats * density * Math.max(1, height / width);
+  const y = repeats * density * Math.max(1, width / height);
   const offset = (repeat: number, length: number, shift: number) =>
     (Math.floor((Math.max(0, 1 - repeat) * length) / 2) +
       Math.floor(((shift % 1024) * length) / 1024)) /

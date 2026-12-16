@@ -4,9 +4,10 @@ import { materialDisplayName } from '@/lib/textures/material-list';
 import { registerExternalMaterial } from '@/lib/textures/external-materials';
 import { aiTexturePreset } from '@/lib/textures/ai-texture-preset';
 import type { AiTextureJob } from '@/lib/textures/ai-texture-types';
-import type {
-  AiPreviewModel,
-  AiPreviewSettings,
+import {
+  aiPreviewModels,
+  type AiPreviewModel,
+  type AiPreviewSettings,
 } from '@/lib/textures/ai-preview-settings';
 import { AiModelNavigation } from './ai-model-navigation';
 import {
@@ -37,8 +38,14 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import useSWR from 'swr';
+import { usePathname } from 'next/navigation';
+import {
+  takeTextureLoginDraft,
+  type TextureLoginDraft,
+} from '@/lib/textures/texture-login-draft';
 import MaterialViewer from './material-viewer';
 import { TextureExportSelect } from './texture-export-select';
 import { TextureLibrary } from './texture-library';
@@ -71,9 +78,35 @@ export default function TextureStudio({
   const [method, setMethod] = useState<GenerationMethod>(
     initialJob?.method ?? 'selection'
   );
+  const pathname = usePathname();
+  const [loginDraft, setLoginDraft] = useState<TextureLoginDraft>();
+  useSWR(
+    initialJob ? null : ['texture-login-draft:v1', pathname],
+    () => takeTextureLoginDraft(pathname),
+    {
+      revalidateOnMount: true,
+      dedupingInterval: 0,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+      onSuccess: (draft) => {
+        if (!draft) return;
+        setLoginDraft(draft);
+        setMethod(draft.method);
+        requestAnimationFrame(() =>
+          document
+            .getElementById('texture-generator')
+            ?.scrollIntoView({ block: 'start' })
+        );
+      },
+      onError: () => {
+        toast.error('Unable to restore your sign-in input. Please try again.');
+      },
+    }
+  );
   const [aiJob, setAiJob] = useState<AiTextureJob | null>(initialJob ?? null);
   const [previewModel, setPreviewModel] = useState<AiPreviewModel>(
-    initialJob?.previewSettings?.model ?? 'table'
+    initialJob?.previewSettings?.model ?? aiPreviewModels[0].id
   );
   const snapshots = useRef<Partial<Record<GenerationMethod, StudioSnapshot>>>(
     {}
@@ -92,12 +125,7 @@ export default function TextureStudio({
     useState<MaterialCategory>(
       (initialJob?.category as MaterialCategory) ?? 'wood'
     );
-  const ai = useAiTextureGeneration(
-    draftMaterialCategory,
-    method,
-    applyGeneratedMaterial,
-    !initialJob
-  );
+  const ai = useAiTextureGeneration(draftMaterialCategory, method, !initialJob);
   const previewOwner = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (ai.checkingSession || initialJob) return;
@@ -114,6 +142,8 @@ export default function TextureStudio({
     previewOwner.current = userId;
   }, [ai.checkingSession, ai.session?.user.id, initialJob]);
   const isAi = method !== 'selection';
+  const aiGenerating = isAi && (ai.checking || ai.busy);
+  const waitingForAiPreview = isAi && (ai.loadingHistory || aiGenerating);
   const hasAiResult = isAi && Boolean(aiJob);
   const previewShape = hasAiResult
     ? previewModel
@@ -136,14 +166,17 @@ export default function TextureStudio({
     result?.maps.find((map) => map.channel === 'color')?.id ??
     result?.maps[0]?.id ??
     'color';
-  const previewStatus =
-    fullscreen && !error
-      ? busy || !result
-        ? 'LOADING'
-        : `${result.size} PX PREVIEW`
-      : busy
-        ? 'UPDATING'
-        : 'LIVE PREVIEW';
+  const previewStatus = aiGenerating
+    ? 'GENERATING'
+    : waitingForAiPreview
+      ? 'LOADING'
+      : fullscreen && !error
+        ? busy || !result
+          ? 'LOADING'
+          : `${result.size} PX PREVIEW`
+        : busy
+          ? 'UPDATING'
+          : 'LIVE PREVIEW';
 
   useEffect(() => {
     const syncFullscreen = () => {
@@ -235,9 +268,11 @@ export default function TextureStudio({
     setResetKey((key) => key + 1);
   }
 
-  function applyGeneratedMaterial(job: AiTextureJob) {
+  // 只同步已有记录到预览，避免浏览器先画出默认模型。
+  useLayoutEffect(() => {
+    const job = ai.previewJob;
     if (
-      job.status !== 'completed' ||
+      job?.status !== 'completed' ||
       job.id === aiJob?.id ||
       job.method !== method
     )
@@ -245,7 +280,7 @@ export default function TextureStudio({
     const category = job.category as MaterialCategory;
     const next = savedMaterialSettings(job);
     setAiJob(job);
-    setPreviewModel(job.previewSettings?.model ?? 'table');
+    setPreviewModel(job.previewSettings?.model ?? aiPreviewModels[0].id);
     setDraftMaterial(next.material);
     setDraftMaterialCategory(category);
     setAppliedMaterialCategory(category);
@@ -254,7 +289,7 @@ export default function TextureStudio({
     setResetKey((key) => key + 1);
     setRequestedGeneration(next);
     writeSettings(next);
-  }
+  }, [ai.previewJob, aiJob?.id, method]);
 
   function reset() {
     setSettings(studioMaterialDefaults(settings.material));
@@ -313,6 +348,7 @@ export default function TextureStudio({
     <MotionConfig reducedMotion="user">
       <div className="texture-tool">
         <div
+          id={initialJob ? undefined : 'texture-generator'}
           className={`texture-workspace scroll-mt-20 ${initialJob ? 'history-workspace' : ''}`}
           ref={frame}
         >
@@ -329,6 +365,7 @@ export default function TextureStudio({
               method={method}
               changeMethod={changeMethod}
               ai={ai}
+              loginDraft={loginDraft}
               generating={
                 busy &&
                 draftMaterial === settings.material &&
@@ -368,21 +405,24 @@ export default function TextureStudio({
                   </div>
                 </div>
               </div>
-              {hasAiResult && view === '3d' && !tiled && (
-                <AiModelNavigation
-                  value={previewModel}
-                  onChange={(model) => {
-                    setPreviewModel(model);
-                    if (aiJob)
-                      savePreview(
-                        aiJob.id,
-                        previewAdjustments(settings, model)
-                      );
-                  }}
-                />
-              )}
+              {hasAiResult &&
+                !waitingForAiPreview &&
+                view === '3d' &&
+                !tiled && (
+                  <AiModelNavigation
+                    value={previewModel}
+                    onChange={(model) => {
+                      setPreviewModel(model);
+                      if (aiJob)
+                        savePreview(
+                          aiJob.id,
+                          previewAdjustments(settings, model)
+                        );
+                    }}
+                  />
+                )}
               <div
-                className={`three-stage ${view === '2d' ? 'stage-hidden' : ''}`}
+                className={`three-stage ${view === '2d' || waitingForAiPreview ? 'stage-hidden' : ''}`}
               >
                 <MaterialViewer
                   result={result}
@@ -394,13 +434,26 @@ export default function TextureStudio({
                   }
                   shape={tiled ? 'plane' : previewShape}
                   preloadModels={isAi && (Boolean(aiJob) || ai.busy)}
-                  active={view !== '2d'}
+                  active={view !== '2d' && !waitingForAiPreview}
                   autoRotate={view === '3d' && autoRotate && !tiled}
                   tiled={tiled}
                   resetKey={resetKey}
                 />
               </div>
-              {view === '2d' && (
+              {waitingForAiPreview && (
+                <output
+                  className="viewer-loading generation-preview-loading"
+                  aria-live="polite"
+                >
+                  <span className="loading-orb" aria-hidden="true" />
+                  <span>
+                    {aiGenerating
+                      ? 'Generating, this may take a few minutes…'
+                      : 'Loading 3D preview…'}
+                  </span>
+                </output>
+              )}
+              {view === '2d' && !waitingForAiPreview && (
                 <div className="flat-panel">
                   <TextureMapThumbnails
                     image={result?.thumbnailStrip}
@@ -448,16 +501,18 @@ export default function TextureStudio({
               )}
               <div className="stage-bottom">
                 <AnimatePresence mode="wait">
-                  <motion.span
-                    key={preset.id}
-                    className="material-caption"
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={{ duration: 0.16 }}
-                  >
-                    {preset.displayName ?? materialDisplayName(preset.name)}
-                  </motion.span>
+                  {!waitingForAiPreview && (
+                    <motion.span
+                      key={preset.id}
+                      className="material-caption"
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.16 }}
+                    >
+                      {preset.displayName ?? materialDisplayName(preset.name)}
+                    </motion.span>
+                  )}
                 </AnimatePresence>
                 <div className="stage-actions">
                   <button
@@ -479,11 +534,10 @@ export default function TextureStudio({
                     <span>
                       {fullscreen ? 'Exit fullscreen' : 'Full screen'}
                     </span>
-                    <small>{result ? `${result.size} px` : '2K'}</small>
                   </button>
                 </div>
               </div>
-              {error && (
+              {error && !waitingForAiPreview && (
                 <div className="texture-error" role="alert">
                   <strong>Texture could not load.</strong>
                   <span>{error}</span>
@@ -531,7 +585,7 @@ export default function TextureStudio({
               <Button
                 className="download-material"
                 onClick={download}
-                disabled={!result || busy || exporting}
+                disabled={!result || busy || waitingForAiPreview || exporting}
                 aria-busy={exporting}
               >
                 {exporting ? (
