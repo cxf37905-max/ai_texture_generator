@@ -3,9 +3,17 @@ import type { ReactNode } from 'react';
 
 export const metadata: Metadata = {
   icons: {
-    icon: '/texture-studio.svg',
-    shortcut: '/texture-studio.svg',
-    apple: '/apple-touch-icon.png',
+    icon: {
+      url: '/android-chrome-192x192.png',
+      sizes: '192x192',
+      type: 'image/png',
+    },
+    shortcut: '/favicon.ico',
+    apple: {
+      url: '/apple-touch-icon.png',
+      sizes: '180x180',
+      type: 'image/png',
+    },
   },
 };
 
