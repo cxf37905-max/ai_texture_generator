@@ -11,7 +11,10 @@ async function falCosts(key: string, start: string) {
   );
   if (!tasks.length) return;
   const ids = new Map(
-    tasks.map((r) => [String(r.request_id), new Date(String(r.at))])
+    tasks.map((r) => [
+      String(r.request_id),
+      new Date(r.at instanceof Date ? r.at.getTime() : String(r.at)),
+    ])
   );
   const totals = new Map<string, number>();
   let cursor = '';
@@ -101,7 +104,8 @@ async function paymentFees(key: string, start: string) {
 export async function reconcile(scheduled = false) {
   const start = new Date(Date.now() - 30 * 86400000).toISOString();
   const fal = process.env.FAL_BILLING_KEY || process.env.FAL_KEY;
-  const dodo = process.env.DODO_PAYMENTS_API_KEY;
+  const dodo =
+    process.env.DODO_BILLING_KEY || process.env.DODO_PAYMENTS_API_KEY;
   const results = await Promise.allSettled([
     ...(fal ? [falCosts(fal, start)] : []),
     ...(dodo ? [paymentFees(dodo, start)] : []),

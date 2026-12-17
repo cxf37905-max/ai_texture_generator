@@ -112,6 +112,6 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_only }}
         env:
           FAL_BILLING_KEY: ${{ secrets.FAL_BILLING_KEY }}
-          DODO_PAYMENTS_API_KEY: ${{ secrets.DODO_PAYMENTS_API_KEY }}
+          DODO_BILLING_KEY: ${{ secrets.DODO_BILLING_KEY }}
           DODO_DEBUG: ${{ vars.DODO_DEBUG }}
         run: pnpm exec tsx scripts/reconcile-operations.ts
