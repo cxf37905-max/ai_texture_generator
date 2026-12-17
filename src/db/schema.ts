@@ -1,3 +1,5 @@
+import * as operations from './operations.schema';
+export * from './operations.schema';
 import * as authSchema from './auth.schema';
 import * as appSchema from './app.schema';
 import * as textureSchema from './texture-generation.schema';
@@ -14,6 +16,7 @@ export * from './payment-refund.schema';
 
 export const schema = {
   ...authSchema,
+  ...operations,
   ...appSchema,
   ...textureSchema,
   ...refundSchema,
