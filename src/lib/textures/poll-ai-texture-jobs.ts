@@ -1,3 +1,4 @@
+import { warn } from '@/operations/observe';
 import 'server-only';
 import { and, asc, eq, inArray, lte, or, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
@@ -27,6 +28,11 @@ export async function pollAiTextureJob(id: string) {
     await refreshAiTextureJob(claimed);
   } catch (error) {
     // 留下原任务和贴图地址，下次只重查状态或重存文件。
+    warn(
+      claimed.status === 'saving'
+        ? '生成结果保存异常，保留任务等待恢复。'
+        : '生成进度同步异常，保留任务等待恢复。'
+    );
     console.error('同步材质任务失败，保留任务等待恢复', {
       id,
       type: error instanceof Error ? error.name : 'unknown',

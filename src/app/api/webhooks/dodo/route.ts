@@ -1,3 +1,4 @@
+import { warn } from '@/operations/observe';
 import { handleWebhookEvent } from '@/payment';
 import { type NextRequest, NextResponse } from 'next/server';
 
@@ -20,6 +21,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     await handleWebhookEvent(payload, signature, 'dodo', req.headers);
     return NextResponse.json({ received: true });
   } catch (error) {
+    warn('支付回调处理失败，请检查验签、付款和积分到账情况。');
     console.error('Dodo Webhook 处理失败：', error);
     return NextResponse.json(
       { error: 'Dodo Webhook 处理失败' },

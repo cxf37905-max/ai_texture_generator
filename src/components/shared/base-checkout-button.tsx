@@ -1,5 +1,6 @@
 'use client';
 
+import { track } from '@/operations/track';
 import { Button } from '@/components/ui/button';
 import { websiteConfig } from '@/config/website';
 import { Loader2Icon } from 'lucide-react';
@@ -96,6 +97,7 @@ export function BaseCheckoutButton({
       const result = await onCheckout(mergedMetadata);
 
       if (result?.url) {
+        track('checkout');
         window.location.href = result.url;
       } else {
         toast.error(errorMessage);

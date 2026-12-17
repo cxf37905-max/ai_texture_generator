@@ -3,6 +3,7 @@
  * Checks if credits module is enabled, then runs distributeCreditsToAllUsers directly
  * (no API call) to avoid timeout with large user counts.
  */
+import { message } from '@/operations/alerts';
 import { sendCreditDistributionNotification } from '@/notification';
 import { websiteConfig } from '@/config/website';
 import { distributeCreditsToAllUsers } from '../src/credits/distribute';
@@ -32,6 +33,7 @@ async function main() {
     if (result.errorCount > 0) process.exit(1);
     process.exit(0);
   } catch (error) {
+    await message('积分定时任务异常中断，请检查运行日志。');
     console.error('Credit distribution failed:', error);
     process.exit(1);
   }

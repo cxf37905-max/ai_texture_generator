@@ -15,6 +15,8 @@ import { getDb } from '@/db';
 import { payment, paymentRefundRequest } from '@/db/schema';
 import type { Payment as PaymentRecord } from '@/db/types';
 import { findConfiguredPriceById, findPlanByPlanId } from '@/lib/price-plan';
+import { warn, observe } from '@/operations/observe';
+import { recordReceipt } from '@/operations/receipts';
 import { sendPaymentNotification } from '@/notification';
 import { addDays } from 'date-fns';
 import DodoPayments from 'dodopayments';
@@ -261,6 +263,7 @@ export class DodoProvider implements PaymentProvider {
           .set({ status: 'failed', updatedAt: new Date() })
           .where(eq(paymentRefundRequest.id, request.id));
       });
+      warn('支付平台确认退款失败，请检查退款订单。');
       return;
     }
     const events = [
@@ -288,6 +291,7 @@ export class DodoProvider implements PaymentProvider {
       return;
     }
     const db = await getDb();
+    let confirmedRefund: RefundListItem | undefined;
     const result = await db.transaction(async (tx) => {
       // 同一订阅的付款、状态变更及退款使用同一把锁，API 查询也在锁内进行。
       let receipt: DodoPayment | undefined;
@@ -419,6 +423,7 @@ export class DodoProvider implements PaymentProvider {
           refund.status !== 'succeeded'
         )
           throw new Error(`Dodo 平台未确认成功退款：${event.data.refund_id}`);
+        confirmedRefund = refund;
         await this.settleRefund(
           tx,
           record,
@@ -484,6 +489,7 @@ export class DodoProvider implements PaymentProvider {
       return {
         record,
         subscription,
+        priceId,
         notify:
           event.type === 'payment.succeeded' &&
           receipt?.status === 'succeeded' &&
@@ -495,7 +501,63 @@ export class DodoProvider implements PaymentProvider {
     // 取消失败必须返回错误供平台重试；即使退款已防重，也要继续补做远端取消。
     if (result.subscription && (await hasRecordedPaymentRefund(result.record)))
       await this.cancelRefundedSubscription(result.record, result.subscription);
-    if (result.notify && result.receipt) {
+    const { receipt, record, subscription, priceId } = result;
+    const refund = confirmedRefund;
+    observe(async () => {
+      const common = {
+        actor: record.userId,
+        price: priceId,
+        subscription: subscription?.subscription_id,
+        country: receipt?.billing?.country,
+      };
+      if (
+        event.type === 'payment.succeeded' &&
+        receipt?.status === 'succeeded' &&
+        receipt.total_amount > 0
+      ) {
+        await recordReceipt({
+          ...common,
+          id: receipt.payment_id,
+          kind: 'paid',
+          at: eventDate,
+          amount: receipt.total_amount,
+          currency: receipt.currency,
+          tax: receipt.tax,
+        });
+      }
+      if (refund && receipt && refund.amount != null) {
+        await recordReceipt({
+          ...common,
+          id: refund.refund_id,
+          kind: 'refund',
+          at: eventDate,
+          amount: refund.amount,
+          currency: receipt.currency,
+        });
+      }
+      if (
+        subscription &&
+        ((event.type === 'subscription.cancelled' &&
+          record.status !== 'canceled') ||
+          (subscription.cancel_at_next_billing_date &&
+            !record.cancelAtPeriodEnd &&
+            event.type.startsWith('subscription.')))
+      ) {
+        await recordReceipt({
+          ...common,
+          id: subscription.subscription_id + ':' + event.timestamp,
+          kind: 'cancel',
+          at: eventDate,
+          amount: 0,
+          currency: subscription.currency,
+        });
+      }
+    });
+    if (
+      websiteConfig.notification?.provider !== 'feishu' &&
+      result.notify &&
+      result.receipt
+    ) {
       try {
         await sendPaymentNotification({
           sessionId: result.receipt.payment_id,

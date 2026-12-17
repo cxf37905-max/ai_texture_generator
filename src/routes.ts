@@ -30,6 +30,7 @@ export enum Routes {
   Dashboard = '/dashboard',
 
   // admin routes
+  AdminAnalytics = '/admin/analytics',
   AdminUsers = '/admin/users',
 
   // settings routes
@@ -54,6 +55,7 @@ export const routesNotAllowedByLoggedInUsers = [Routes.Login, Routes.Register];
  */
 export const protectedRoutes = [
   Routes.Dashboard,
+  Routes.AdminAnalytics,
   Routes.AdminUsers,
   Routes.SettingsProfile,
   Routes.SettingsBilling,

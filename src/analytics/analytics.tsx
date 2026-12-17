@@ -1,3 +1,4 @@
+import { VisitTracker } from '@/operations/visit';
 import { websiteConfig } from '@/config/website';
 import { Analytics as VercelAnalytics } from '@vercel/analytics/react';
 import { SpeedInsights } from '@vercel/speed-insights/next';
@@ -26,6 +27,7 @@ export function Analytics() {
 
   return (
     <>
+      <VisitTracker />
       {/* google analytics */}
       <GoogleAnalytics />
 

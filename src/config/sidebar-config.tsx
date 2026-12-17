@@ -12,6 +12,7 @@ import {
   LockKeyholeIcon,
   Settings2Icon,
   SettingsIcon,
+  ChartColumnIcon,
   UsersRoundIcon,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -42,6 +43,12 @@ export function useSidebarLinks(): NestedMenuItem[] {
       icon: <SettingsIcon className="size-4 shrink-0" />,
       authorizeOnly: ['admin'],
       items: [
+        {
+          title: '经营看板',
+          icon: <ChartColumnIcon className="size-4 shrink-0" />,
+          href: Routes.AdminAnalytics,
+          external: false,
+        },
         {
           title: t('admin.users.title'),
           icon: <UsersRoundIcon className="size-4 shrink-0" />,

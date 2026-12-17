@@ -1,3 +1,4 @@
+import { track } from '@/operations/track';
 import type { useAiTextureGeneration } from './use-ai-texture-generation';
 import type { TextureLoginDraft } from '@/lib/textures/texture-login-draft';
 import { registerExternalMaterial } from '@/lib/textures/external-materials';
@@ -179,6 +180,7 @@ export function TextureLibrary({
         displayName: group?.label ?? external.displayName,
       });
     generate(material);
+    track('free');
   }
   return (
     <aside className="material-library" aria-label="Texture generation">

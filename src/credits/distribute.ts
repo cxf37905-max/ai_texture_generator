@@ -136,6 +136,10 @@ export async function distributeCreditsToAllUsers() {
   console.log('Processing expired credits before distribution...');
   const expiredResult = await batchProcessExpiredCredits();
   console.log('Expired credits processed:', expiredResult);
+  if (expiredResult.errorCount > 0) {
+    const { message } = await import('@/operations/alerts');
+    await message('积分到期处理异常，请查看积分任务日志。');
+  }
 
   const db = await getDb();
 

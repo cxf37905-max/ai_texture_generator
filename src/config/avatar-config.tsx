@@ -6,6 +6,7 @@ import {
   CreditCardIcon,
   LayoutDashboardIcon,
   Settings2Icon,
+  ChartColumnIcon,
   UsersRoundIcon,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -32,6 +33,12 @@ export function useAvatarLinks(role?: string | null): MenuItem[] {
     },
     ...(role === 'admin'
       ? [
+          {
+            title: '经营看板',
+            icon: <ChartColumnIcon className="size-4 shrink-0" />,
+            href: Routes.AdminAnalytics,
+            external: false,
+          },
           {
             title: adminT('users.title'),
             href: Routes.AdminUsers,

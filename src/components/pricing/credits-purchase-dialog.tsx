@@ -1,5 +1,6 @@
 'use client';
 
+import { useOfferTracking } from '@/operations/track';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -44,6 +45,7 @@ export function CreditsPurchaseDialog({
   beforeCheckout,
   portalContainer,
 }: CreditsPurchaseDialogProps) {
+  useOfferTracking(open);
   const t = useTranslations('PricingPage');
   const copy = useTranslations('PricingPage.CreditsDialog');
   const card = useTranslations('PricingPage.PricingCard');

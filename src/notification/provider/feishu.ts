@@ -3,15 +3,12 @@ import type {
   SendCreditDistributionNotificationParams,
   SendPaymentNotificationParams,
 } from '../types';
-import { sendWebhookMessage } from '../utils';
+import { message } from '@/operations/alerts';
 
 export class FeishuProvider implements NotificationProvider {
-  private webhookUrl: string;
-
   constructor() {
     const webhookUrl = process.env.FEISHU_WEBHOOK_URL;
     if (!webhookUrl) throw new Error('FEISHU_WEBHOOK_URL is required.');
-    this.webhookUrl = webhookUrl;
   }
 
   getProviderName(): string {
@@ -21,36 +18,17 @@ export class FeishuProvider implements NotificationProvider {
   async sendPaymentNotification(
     params: SendPaymentNotificationParams
   ): Promise<void> {
-    const { sessionId, customerId, userName, amount } = params;
-    try {
-      await sendWebhookMessage(this.webhookUrl, {
-        msg_type: 'text',
-        content: {
-          text: `🎉 New Purchase\nUsername: ${userName}\nAmount: $${amount.toFixed(2)}\nCustomer ID: ${customerId}\nSession ID: ${sessionId}`,
-        },
-      });
-      console.log(`Successfully sent Feishu notification for user ${userName}`);
-    } catch (error) {
-      console.error('Failed to send Feishu notification:', error);
-    }
+    await message('付款成功\n金额　$' + params.amount.toFixed(2));
   }
 
   async sendCreditDistributionNotification(
     params: SendCreditDistributionNotificationParams
   ): Promise<void> {
-    const { usersCount, processedCount, errorCount } = params;
-    try {
-      await sendWebhookMessage(this.webhookUrl, {
-        msg_type: 'text',
-        content: {
-          text: `🎉 Credit Distribution\nUsers: ${usersCount}\nProcessed: ${processedCount}\nErrors: ${errorCount}`,
-        },
-      });
-      console.log(
-        'Successfully sent Feishu notification for credit distribution'
+    if (params.errorCount > 0)
+      await message(
+        '积分发放异常\n涉及 ' +
+          params.errorCount +
+          ' 条错误记录，请查看积分任务日志。'
       );
-    } catch (error) {
-      console.error('Failed to send Feishu notification:', error);
-    }
   }
 }

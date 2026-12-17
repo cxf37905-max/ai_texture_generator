@@ -1,3 +1,4 @@
+import { warn } from '@/operations/observe';
 import 'server-only';
 import { createHash } from 'node:crypto';
 import { and, eq, isNull, inArray } from 'drizzle-orm';
@@ -233,6 +234,7 @@ export async function createAiTextureJob(
   try {
     requestId = await submitFalTexture(input.method, payload, webhookUrl);
   } catch (error) {
+    warn('生成提交回执不确定，请检查平台记录，未重新提交。');
     console.error('材质生成提交失败', {
       id: created.id,
       type: error instanceof Error ? error.name : 'unknown',
