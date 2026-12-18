@@ -13,12 +13,11 @@ export function TextureImage({
 }) {
   return (
     <Image
-      src={`${assetRoot}/${name}.webp?v=2`}
-      unoptimized
+      src={`${assetRoot}/${name}.webp`}
       alt={alt}
       width={800}
       height={800}
-      sizes="(max-width: 640px) 45vw, 260px"
+      sizes="(max-width: 640px) 30vw, 140px"
       className={className}
     />
   );
@@ -34,8 +33,7 @@ export function ModelPoster({
   return (
     <Image
       className="th-model-poster"
-      unoptimized
-      src={`${assetRoot}/${image}-model.webp?v=2`}
+      src={`${assetRoot}/${image}-model.webp`}
       alt={label}
       width={1600}
       height={1320}

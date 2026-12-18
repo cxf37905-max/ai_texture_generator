@@ -42,7 +42,8 @@ export function useTextureWorker(
   settings: MaterialSettings,
   previewSize: PreviewSize = 2048,
   previewShape?: ModelShape,
-  selectedChannel = 'color'
+  selectedChannel = 'color',
+  enabled = true
 ) {
   const previewWorker = useRef<Worker | null>(null);
   const sequence = useRef(0);
@@ -132,7 +133,7 @@ export function useTextureWorker(
   );
 
   const { data, error, isValidating, mutate } = useSWR<TexturePreview, Error>(
-    ready
+    ready && enabled
       ? ['source-author-preview-v10', settings.material, previewSize]
       : null,
     async ([, material, size]: [
@@ -226,7 +227,10 @@ export function useTextureWorker(
 
   return {
     result: data?.material === settings.material ? data : null,
-    busy: !error && (data?.material !== settings.material || isValidating),
+    busy:
+      enabled &&
+      !error &&
+      (data?.material !== settings.material || isValidating),
     error: error
       ? 'Unable to load this texture right now. Please try again.'
       : null,
@@ -240,7 +244,12 @@ export function useTextureWorker(
         tiled
       ),
     createExport: (target: TextureExportTarget) => {
-      if (data?.material !== settings.material || error || isValidating)
+      const firstOakExport = !data && settings.material === 'wood';
+      if (
+        (!firstOakExport &&
+          (data?.material !== settings.material || isValidating)) ||
+        error
+      )
         return Promise.reject(
           new Error('Wait for the texture preview to finish.')
         );

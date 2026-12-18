@@ -87,6 +87,7 @@ const materialOptions = availableMaterialPresets.map((preset) => ({
   ],
 }));
 export function TextureLibrary({
+  loadCatalog,
   preset,
   portalContainer,
   materialCategory,
@@ -98,6 +99,7 @@ export function TextureLibrary({
   ai,
   loginDraft,
 }: {
+  loadCatalog: boolean;
   portalContainer?: HTMLElement | null;
   preset: ReturnType<typeof getMaterialPreset>;
   materialCategory: MaterialCategory;
@@ -113,7 +115,7 @@ export function TextureLibrary({
   const { data: catalog, error: catalogError } = useSWR<{
     materials: LibraryMaterial[];
   }>(
-    '/api/texture-catalog?variants=1&names=5',
+    loadCatalog ? '/api/texture-catalog?variants=1&names=5' : null,
     async (url: string) => {
       const response = await fetch(url);
       if (!response.ok)
@@ -148,13 +150,11 @@ export function TextureLibrary({
     const materials = groupMaterialOptions([...materialOptions, ...external]);
     return {
       materials,
-      categories: materialCategories
-        .map(({ id, label }) => ({
-          id,
-          label,
-          options: materials.filter((option) => option.category === id),
-        }))
-        .filter((category) => category.options.length > 0),
+      categories: materialCategories.map(({ id, label }) => ({
+        id,
+        label,
+        options: materials.filter((option) => option.category === id),
+      })),
     };
   }, [catalog]);
   function selectCatalogMaterial(id: MaterialId, category: MaterialCategory) {
@@ -224,6 +224,7 @@ export function TextureLibrary({
                 >
                   {categories.map(({ id, label, options }) => (
                     <TextureCombobox
+                      loading={!catalog && !catalogError}
                       portalContainer={portalContainer}
                       key={id}
                       label={label}

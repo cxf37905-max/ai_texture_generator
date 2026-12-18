@@ -21,6 +21,7 @@ export interface TextureOption<Value extends string> {
 }
 
 export function TextureCombobox<Value extends string>({
+  loading = false,
   label,
   placeholder,
   value,
@@ -29,6 +30,7 @@ export function TextureCombobox<Value extends string>({
   category,
   portalContainer,
 }: {
+  loading?: boolean;
   label: string;
   placeholder: string;
   value: Value;
@@ -55,12 +57,14 @@ export function TextureCombobox<Value extends string>({
   const selected = options.find((option) => option.value === value);
   const searchable = useMemo(
     () =>
-      options.map((option) => ({
-        option,
-        searchText:
-          `${option.value} ${option.label} ${option.group} ${option.keywords.join(' ')}`.toLowerCase(),
-      })),
-    [options]
+      !open
+        ? []
+        : options.map((option) => ({
+            option,
+            searchText:
+              `${option.value} ${option.label} ${option.group} ${option.keywords.join(' ')}`.toLowerCase(),
+          })),
+    [open, options]
   );
   const matches = useMemo(() => {
     if (!open) return [];
@@ -308,7 +312,11 @@ export function TextureCombobox<Value extends string>({
                 }}
               >
                 {matches.length === 0 && (
-                  <CommandEmpty>No matches. Try a different word.</CommandEmpty>
+                  <CommandEmpty>
+                    {loading
+                      ? 'Loading textures…'
+                      : 'No matches. Try a different word.'}
+                  </CommandEmpty>
                 )}
                 {choices}
               </Command.List>

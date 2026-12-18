@@ -74,8 +74,7 @@ export function TextureAdjustmentExamples() {
             {(['before', 'after'] as const).map((state) => (
               <figure key={state}>
                 <Image
-                  src={`${imageRoot}/adjust-${example.id}-${state}.webp?v=2`}
-                  unoptimized
+                  src={`${imageRoot}/adjust-${example.id}-${state}.webp`}
                   alt={
                     state === 'before' ? example.beforeAlt : example.afterAlt
                   }

@@ -157,9 +157,32 @@ export default function TextureStudio({
   const [exporting, setExporting] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const [interacting, setInteracting] = useState(false);
+  const previewEnabled = Boolean(initialJob) || interacting || isAi;
+  const activatePreview = interacting ? undefined : () => setInteracting(true);
+  const defaultPreview =
+    !initialJob &&
+    !isAi &&
+    settings.material === 'wood' &&
+    !requestedGeneration &&
+    !resetKey;
+
+  // 首页先显示实拍的默认模型帧，滚动到预览区或操作工具后再启动完整渲染。
+  useEffect(() => {
+    if (previewEnabled) return;
+    function checkStage() {
+      const bounds = stage.current?.getBoundingClientRect();
+      if (bounds && bounds.top < window.innerHeight && bounds.bottom > 0)
+        setInteracting(true);
+    }
+    if (window.scrollY > 0) checkStage();
+    window.addEventListener('scroll', checkStage, { passive: true });
+    return () => window.removeEventListener('scroll', checkStage);
+  }, [previewEnabled]);
   const fullscreenLayout = useRef<FullscreenPageLayout | null>(null);
   const { result, busy, error, createMap, cachedMap, createExport, retry } =
-    useTextureWorker(settings, 2048, previewShape, channel);
+    useTextureWorker(settings, 2048, previewShape, channel, previewEnabled);
   const preset = getMaterialPreset(settings.material);
   const selectedMap =
     result?.maps.find((map) => map.id === channel)?.id ??
@@ -346,7 +369,12 @@ export default function TextureStudio({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="texture-tool">
+      <div
+        className="texture-tool"
+        onPointerMove={activatePreview}
+        onPointerDownCapture={activatePreview}
+        onFocusCapture={activatePreview}
+      >
         <div
           id={initialJob ? undefined : 'texture-generator'}
           className={`texture-workspace scroll-mt-20 ${initialJob ? 'history-workspace' : ''}`}
@@ -354,6 +382,7 @@ export default function TextureStudio({
         >
           {!initialJob && (
             <TextureLibrary
+              loadCatalog={interacting}
               portalContainer={fullscreen ? frame.current : undefined}
               preset={getMaterialPreset(draftMaterial)}
               materialCategory={draftMaterialCategory}
@@ -375,7 +404,7 @@ export default function TextureStudio({
           )}
 
           <div className="preview-column">
-            <div className="preview-stage">
+            <div className="preview-stage" ref={stage}>
               <div className="stage-topbar">
                 <div className="view-switch">
                   {(
@@ -422,23 +451,31 @@ export default function TextureStudio({
                   />
                 )}
               <div
-                className={`three-stage ${view === '2d' || waitingForAiPreview ? 'stage-hidden' : ''}`}
+                className={`three-stage ${defaultPreview ? 'default-preview' : ''} ${view === '2d' || waitingForAiPreview ? 'stage-hidden' : ''}`}
               >
-                <MaterialViewer
-                  result={result}
-                  settings={settings}
-                  loading={
-                    !result ||
-                    result.material !== settings.material ||
-                    (busy && requestedGeneration === settings)
-                  }
-                  shape={tiled ? 'plane' : previewShape}
-                  preloadModels={isAi && (Boolean(aiJob) || ai.busy)}
-                  active={view !== '2d' && !waitingForAiPreview}
-                  autoRotate={view === '3d' && autoRotate && !tiled}
-                  tiled={tiled}
-                  resetKey={resetKey}
-                />
+                {!previewEnabled ? (
+                  <div
+                    className="oak-preview"
+                    role="img"
+                    aria-label="Natural oak storage chest"
+                  />
+                ) : (
+                  <MaterialViewer
+                    result={result}
+                    settings={settings}
+                    loading={
+                      !result ||
+                      result.material !== settings.material ||
+                      (busy && requestedGeneration === settings)
+                    }
+                    shape={tiled ? 'plane' : previewShape}
+                    preloadModels={isAi && (Boolean(aiJob) || ai.busy)}
+                    active={view !== '2d' && !waitingForAiPreview}
+                    autoRotate={view === '3d' && autoRotate && !tiled}
+                    tiled={tiled}
+                    resetKey={resetKey}
+                  />
+                )}
               </div>
               {waitingForAiPreview && (
                 <output
@@ -585,7 +622,12 @@ export default function TextureStudio({
               <Button
                 className="download-material"
                 onClick={download}
-                disabled={!result || busy || waitingForAiPreview || exporting}
+                disabled={
+                  (!defaultPreview && (!result || busy)) ||
+                  Boolean(error) ||
+                  waitingForAiPreview ||
+                  exporting
+                }
                 aria-busy={exporting}
               >
                 {exporting ? (
