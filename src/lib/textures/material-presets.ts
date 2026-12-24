@@ -288,7 +288,7 @@ export interface TexturePreview {
   material: MaterialId;
   originalPreview: import('./material-worker-messages').OriginalPreviewMaps;
   size: number;
-  thumbnailStrip: Blob;
+  thumbnailStrip?: Blob;
   maps: import('./source-material-maps').MaterialMapPreview[];
 }
 

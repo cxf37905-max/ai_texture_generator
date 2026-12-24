@@ -93,6 +93,16 @@ self.onmessage = async ({
 }: MessageEvent<TextureWorkerRequest & { id: number }>) => {
   const { id } = request;
   try {
+    if (request.type === 'thumbnails') {
+      // 直接使用 3D 已下载的原图，不再取图，也不影响导出使用的原始文件。
+      const result = await renderTextureThumbnailStrip(
+        {},
+        request.size,
+        request.maps
+      );
+      self.postMessage({ id, result } satisfies TextureWorkerResponse);
+      return;
+    }
     const { settings, assetRoot, size } = request;
     if (request.externalPreset)
       registerExternalMaterial(request.externalPreset);
@@ -103,8 +113,18 @@ self.onmessage = async ({
         'Please select a material with a complete set of source texture maps.'
       );
     const defaultPreview =
-      request.type === 'preview' && isDefaultMaterialSource(preset.asset, size);
+      request.type === 'preview' &&
+      isDefaultMaterialSource(preset.asset, size, true);
     const key = `${preset.id}:${size}${defaultPreview ? ':preview' : ''}`;
+    let downloaded = 0;
+    let lastUpdate = 0;
+    function reportDownload(bytes: number) {
+      downloaded += bytes;
+      const now = performance.now();
+      if (now - lastUpdate < 500) return;
+      lastUpdate = now;
+      self.postMessage({ id, downloaded } satisfies TextureWorkerResponse);
+    }
     const source: Promise<SourceMaterial> =
       previewSource?.key === key
         ? previewSource.pixels
@@ -114,7 +134,8 @@ self.onmessage = async ({
             preset.metallic,
             assetRoot,
             defaultPreview,
-            'sourceManifest' in preset ? preset.sourceManifest : undefined
+            'sourceManifest' in preset ? preset.sourceManifest : undefined,
+            reportDownload
           ).catch((error) => {
             if (previewSource?.pixels === source) previewSource = undefined;
             throw error;
@@ -193,13 +214,15 @@ self.onmessage = async ({
       self.postMessage({ id, result } satisfies TextureWorkerResponse);
       return;
     }
-    const thumbnailStrip = await renderTextureThumbnailStrip(
-      original.pixels,
-      actualSize,
-      original.maps,
-      actualHeight,
-      original.channelDimensions
-    );
+    const thumbnailStrip = defaultPreview
+      ? undefined
+      : await renderTextureThumbnailStrip(
+          original.pixels,
+          actualSize,
+          original.maps,
+          actualHeight,
+          original.channelDimensions
+        );
     const sourcePixels = original.pixels;
     const colorSize = sourceChannelDimensions(original, 'color');
     const anisotropySize = sourceChannelDimensions(

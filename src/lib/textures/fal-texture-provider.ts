@@ -5,7 +5,10 @@ import { aiTextureEndpoints, requireFalKey } from './ai-texture-config';
 import { parseAiTextureMaps } from './ai-texture-result';
 import type { AiTextureMethod, AiTextureResolution } from './ai-texture-types';
 import { submitFalTextureRequest } from './submit-fal-texture-request';
-import { FalTextureFailedError } from './fal-texture-failure';
+import {
+  FalTextureFailedError,
+  UnsafeTextureOutputError,
+} from './fal-texture-failure';
 
 function falClient() {
   return createFalClient({
@@ -42,6 +45,7 @@ export async function prepareFalTexture(
     ...output,
     prompt,
     enable_prompt_expansion: true,
+    enable_safety_checker: true,
     image_size: { width: resolution, height: resolution },
     num_images: 1,
     upscale_factor: 0,
@@ -72,6 +76,10 @@ export async function readFalTexture(
   if (failure.success)
     throw new FalTextureFailedError(`生成平台确认失败：${failure.data.error}`);
   const result = await client.queue.result(endpoint, { requestId });
+  const flags = (result.data as { has_nsfw_concepts?: unknown })
+    .has_nsfw_concepts;
+  if (flags === true || (Array.isArray(flags) && flags.some(Boolean)))
+    throw new UnsafeTextureOutputError('Output blocked by the safety checker.');
   return parseAiTextureMaps(result.data);
 }
 

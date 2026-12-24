@@ -6,7 +6,7 @@ export { findPaymentPriceKey } from './payment-prices';
 
 // 支付商由环境变量选择：stripe、creem、paypal、waffo 或 dodo
 const paymentProvider = (process.env.NEXT_PUBLIC_PAYMENT_PROVIDER ||
-  'dodo') as PaymentConfig['provider'];
+  'waffo') as PaymentConfig['provider'];
 const priceIds = paymentPriceIds[paymentProvider];
 
 export const yearlyDiscountPercent = 20;
@@ -67,7 +67,7 @@ export const websiteConfig: WebsiteConfig = {
   },
   ui: {
     mode: {
-      defaultMode: 'dark',
+      defaultMode: 'light',
       enableSwitch: true,
     },
   },

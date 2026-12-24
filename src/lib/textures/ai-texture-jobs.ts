@@ -24,6 +24,8 @@ import { retryTextureStorage } from './retry-texture-storage';
 import { retryTexturePreparation } from './retry-texture-preparation';
 import { falTextureWebhookUrl } from './fal-texture-webhook-url';
 import { DuplicateAiTextureError } from './duplicate-ai-texture-error';
+import { UnsafeTextureOutputError } from './fal-texture-failure';
+import { screenTexturePrompt, recordTextureOutput } from './texture-safety';
 
 type GenerationRecord = typeof textureGeneration.$inferSelect;
 
@@ -138,6 +140,7 @@ export async function createAiTextureJob(
   file?: File,
   allowDuplicate = false
 ) {
+  let screening: Promise<string> | undefined;
   const preparation = await retryTexturePreparation(async () => {
     requireFalKey();
     aiTextureStorage();
@@ -161,6 +164,8 @@ export async function createAiTextureJob(
       };
     }
     const webhookUrl = falTextureWebhookUrl(input.id);
+    screening ??= screenTexturePrompt(input.id, input.prompt);
+    const scanId = await screening;
     const payload = await prepareFalTexture(
       input.method,
       input.prompt,
@@ -211,7 +216,7 @@ export async function createAiTextureJob(
         userId,
         taskId: job.id,
         credits: aiTextureCost(input.method, input.resolution),
-        description: `AI texture generation: ${input.method} (${job.id})`,
+        description: `AI texture generation: ${input.method} (${job.id}) [${scanId}]`,
         transaction: tx,
       });
       return job;
@@ -325,12 +330,17 @@ export async function refreshAiTextureJob(
   try {
     maps = await readFalTexture(job.method, job.requestId);
   } catch (error) {
+    if (error instanceof UnsafeTextureOutputError) {
+      await recordTextureOutput(job.id, job.requestId, 'blocked');
+      return refundFailedJob(job);
+    }
     if (isTerminalFalFailure(error)) return refundFailedJob(job);
     throw new Error(
       'Unable to check generation progress. Please retry this request.'
     );
   }
   if (!maps) return job;
+  await recordTextureOutput(job.id, job.requestId, 'returned');
   const db = await getDb();
   const [saving] = await retryTextureStorage(() =>
     db

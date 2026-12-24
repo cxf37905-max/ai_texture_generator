@@ -41,7 +41,7 @@ it.each([
   expect(preview.job).toBeNull();
 });
 
-it('首次打开时四个入口都使用同一个默认材质', () => {
+it('首次打开时四个入口都展示木箱，不替用户选择纹理', () => {
   for (const method of [
     'selection',
     'description',
@@ -53,7 +53,7 @@ it('首次打开时四个入口都使用同一个默认材质', () => {
       category: 'wood',
       job: null,
       model: 'table',
-      draft: 'wood',
+      draft: null,
       draftCategory: 'wood',
     });
   }

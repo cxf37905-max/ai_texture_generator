@@ -168,6 +168,11 @@ export function PricingTable({
         );
       })()}
       <div className="mx-auto max-w-3xl space-y-2 text-sm leading-relaxed text-muted-foreground">
+        <p>
+          Waffo handles checkout, subscription renewals and refunds. Cancel
+          through Billing Settings before your next renewal to stop future
+          charges.
+        </p>
         <p>{commercialUseTerms}</p>
       </div>
     </div>

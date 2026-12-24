@@ -305,6 +305,7 @@ const fixtures = vi.hoisted(() => {
   };
 });
 
+vi.mock('server-only', () => ({}));
 vi.mock('@/db/schema', () => fixtures.tables);
 vi.mock('@/db', () => ({ getDb: async () => fixtures.db }));
 vi.mock('@/lib/safe-action', () => ({

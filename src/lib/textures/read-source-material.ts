@@ -7,6 +7,7 @@ import {
   isDefaultMaterialSource,
 } from './default-material-source';
 import { readHeightPng } from './read-height-png';
+import { downloadPreviewAsset } from './preview-download';
 import { renameCgbookcaseNormalMap } from './cgbookcase-material-manifest';
 import { textureChannels, type TextureSurfacePixels } from './material-presets';
 import type { TextureSourceManifest } from './texture-source-manifest';
@@ -32,7 +33,39 @@ async function fetchMaterialFile(url: string) {
   return response;
 }
 
-async function readSourceFiles(files: SourceMaterialFile[], concurrency = 3) {
+// 大图在慢速网络上可能持续传输几分钟，只有传输停滞才中断。
+async function downloadMaterialFile(
+  url: string,
+  onChunk?: (bytes: number) => void
+) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  let timer = setTimeout(abort, 45000);
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok || !response.body)
+      throw new Error(`Material file request failed (${response.status}).`);
+    const stream = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, output) {
+          clearTimeout(timer);
+          timer = setTimeout(abort, 45000);
+          onChunk?.(chunk.byteLength);
+          output.enqueue(chunk);
+        },
+      })
+    );
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readSourceFiles(
+  files: SourceMaterialFile[],
+  concurrency: number,
+  onChunk?: (bytes: number) => void
+) {
   const images = new Array<{ name: string; bytes: Uint8Array }>(files.length);
   let next = 0;
   await Promise.all(
@@ -44,10 +77,11 @@ async function readSourceFiles(files: SourceMaterialFile[], concurrency = 3) {
         const url = file.url.startsWith('/')
           ? new URL(file.url, globalThis.location.origin).href
           : file.url;
-        const response = await fetchMaterialFile(url);
         images[index] = {
           name: file.name,
-          bytes: new Uint8Array(await response.arrayBuffer()),
+          bytes: await downloadPreviewAsset(url, (address) =>
+            downloadMaterialFile(address, onChunk)
+          ),
         };
       }
     })
@@ -117,14 +151,15 @@ export async function readSourceMaterial(
   _metallic: boolean,
   root: string,
   preview = false,
-  providedManifest?: TextureSourceManifest
+  providedManifest?: TextureSourceManifest,
+  onChunk?: (bytes: number) => void
 ): Promise<SourceMaterial> {
-  // 默认木纹直读 R2 原图，预览不下载备用法线和参考图。
-  const defaultMaterial = isDefaultMaterialSource(asset, size);
+  // 预览不下载备用法线和参考图。
+  const defaultMaterial = isDefaultMaterialSource(asset, size, preview);
   const manifest: TextureSourceManifest =
     providedManifest ??
     (defaultMaterial
-      ? defaultMaterialManifest(globalThis.location.origin, preview)
+      ? defaultMaterialManifest(globalThis.location.origin, preview, size)
       : await (
           await fetchMaterialFile(
             new URL(
@@ -218,8 +253,8 @@ export async function readSourceMaterial(
     });
   }
   if (manifest.kind === 'archive') {
-    const archive = await fetchMaterialFile(manifest.url);
-    const extracted = unzipSync(new Uint8Array(await archive.arrayBuffer()), {
+    const archive = await downloadMaterialFile(manifest.url, onChunk);
+    const extracted = unzipSync(archive, {
       filter: ({ name }) =>
         !name.startsWith('__MACOSX/') &&
         (!manifest.pathPrefix || name.startsWith(manifest.pathPrefix)) &&
@@ -244,7 +279,11 @@ export async function readSourceMaterial(
     if (!manifest.files?.length)
       throw new Error(`Material ${asset} has no complete source-file list.`);
     sourceImages.push(
-      ...(await readSourceFiles(manifest.files, defaultMaterial ? 5 : 3))
+      ...(await readSourceFiles(
+        manifest.files,
+        defaultMaterial ? 5 : 3,
+        onChunk
+      ))
     );
   }
   for (const source of sourceImages) {

@@ -13,7 +13,7 @@ export interface StudioSnapshot {
   category: MaterialCategory;
   job: AiTextureJob | null;
   model: AiPreviewModel;
-  draft: MaterialId;
+  draft: MaterialId | null;
   draftCategory: MaterialCategory;
 }
 
@@ -27,7 +27,7 @@ export function studioPreviewSnapshot(
     category: 'wood',
     job: null,
     model: 'table',
-    draft: 'wood',
+    draft: null,
     draftCategory: 'wood',
   };
   if (method === 'selection') return selection;

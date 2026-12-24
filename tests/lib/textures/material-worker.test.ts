@@ -304,6 +304,19 @@ it.each([
   expect(result.originalPreview.maps).toBe(maps);
   expect(result.originalPreview.maps[0].image).toBe(image);
   expect(result.originalPreview.pixels.roughness).toBe(pixels.roughness);
+  if (size === 2048) {
+    expect(result.thumbnailStrip).toBeUndefined();
+    await worker.onmessage!({
+      data: { id: 4, type: 'thumbnails', maps, size },
+    });
+    expect(postMessage).toHaveBeenLastCalledWith({
+      id: 4,
+      result: expect.any(Blob),
+    });
+    expect(readSource).toHaveBeenCalledTimes(1);
+  } else {
+    expect(result.thumbnailStrip).toBeInstanceOf(Blob);
+  }
 
   adjustSource.mockImplementation(() => {
     throw new Error('测试调整失败');
@@ -330,7 +343,8 @@ it.each([
     false,
     'https://textures.invalid/',
     size === 2048,
-    undefined
+    undefined,
+    expect.any(Function)
   );
   expect(readSource).toHaveBeenLastCalledWith(
     'WoodFloor051',
@@ -338,6 +352,7 @@ it.each([
     false,
     'https://textures.invalid/',
     false,
-    undefined
+    undefined,
+    expect.any(Function)
   );
 });

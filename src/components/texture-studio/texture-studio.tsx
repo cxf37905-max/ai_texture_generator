@@ -1,6 +1,7 @@
 'use client';
 
 import { materialDisplayName } from '@/lib/textures/material-list';
+import { previewLinks } from '@/lib/textures/preview-download';
 import { registerExternalMaterial } from '@/lib/textures/external-materials';
 import { aiTexturePreset } from '@/lib/textures/ai-texture-preset';
 import type { AiTextureJob } from '@/lib/textures/ai-texture-types';
@@ -114,9 +115,7 @@ export default function TextureStudio({
   const savePreview = useAiPreviewSave();
   const [requestedGeneration, setRequestedGeneration] =
     useState<MaterialSettings | null>(null);
-  const [draftMaterial, setDraftMaterial] = useState<MaterialId>(
-    settings.material
-  );
+  const [draftMaterial, setDraftMaterial] = useState<MaterialId | null>(null);
   const [draftMaterialCategory, setDraftMaterialCategory] =
     useState<MaterialCategory>(
       (initialJob?.category as MaterialCategory) ?? 'wood'
@@ -158,8 +157,13 @@ export default function TextureStudio({
   const [fullscreen, setFullscreen] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const [stageSeen, setStageSeen] = useState(false);
   const [interacting, setInteracting] = useState(false);
-  const previewEnabled = Boolean(initialJob) || interacting || isAi;
+  const [viewerStatus, setViewerStatus] = useState<
+    'loading' | 'ready' | 'failed'
+  >('loading');
+  const previewEnabled =
+    Boolean(initialJob) || stageSeen || interacting || isAi;
   const activatePreview = interacting ? undefined : () => setInteracting(true);
   const defaultPreview =
     !initialJob &&
@@ -168,38 +172,56 @@ export default function TextureStudio({
     !requestedGeneration &&
     !resetKey;
 
-  // 首页先显示实拍的默认模型帧，滚动到预览区或操作工具后再启动完整渲染。
+  // 首屏已经看得到预览时也要自动启动，不要求访客先滚动或移动鼠标。
   useEffect(() => {
-    if (previewEnabled) return;
-    function checkStage() {
-      const bounds = stage.current?.getBoundingClientRect();
-      if (bounds && bounds.top < window.innerHeight && bounds.bottom > 0)
-        setInteracting(true);
-    }
-    if (window.scrollY > 0) checkStage();
-    window.addEventListener('scroll', checkStage, { passive: true });
-    return () => window.removeEventListener('scroll', checkStage);
+    if (previewEnabled || !stage.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setStageSeen(true);
+    });
+    observer.observe(stage.current);
+    return () => observer.disconnect();
   }, [previewEnabled]);
+  useEffect(() => {
+    // 下载渲染代码时并行获取链接，两个工作线程可以复用浏览器缓存。
+    if (previewEnabled && !initialJob)
+      void previewLinks(window.location.origin);
+  }, [initialJob, previewEnabled]);
   const fullscreenLayout = useRef<FullscreenPageLayout | null>(null);
-  const { result, busy, error, createMap, cachedMap, createExport, retry } =
-    useTextureWorker(settings, 2048, previewShape, channel, previewEnabled);
+  const {
+    result,
+    thumbnailStrip,
+    busy,
+    downloaded,
+    error,
+    createMap,
+    cachedMap,
+    createExport,
+    retry,
+  } = useTextureWorker(
+    settings,
+    2048,
+    previewShape,
+    channel,
+    previewEnabled,
+    view === '2d' && !waitingForAiPreview,
+    viewerStatus === 'ready'
+  );
   const preset = getMaterialPreset(settings.material);
   const selectedMap =
     result?.maps.find((map) => map.id === channel)?.id ??
     result?.maps.find((map) => map.channel === 'color')?.id ??
     result?.maps[0]?.id ??
     'color';
-  const previewStatus = aiGenerating
-    ? 'GENERATING'
-    : waitingForAiPreview
-      ? 'LOADING'
-      : fullscreen && !error
-        ? busy || !result
-          ? 'LOADING'
-          : `${result.size} PX PREVIEW`
-        : busy
-          ? 'UPDATING'
-          : 'LIVE PREVIEW';
+  function previewStatus() {
+    if (aiGenerating) return 'GENERATING';
+    if (waitingForAiPreview) return 'LOADING';
+    if (!previewEnabled) return 'LOADING';
+    if (error || (view === '3d' && viewerStatus === 'failed'))
+      return 'UNAVAILABLE';
+    if (busy || !result || (view === '3d' && viewerStatus === 'loading'))
+      return 'LOADING';
+    return fullscreen ? `${result.size} PX PREVIEW` : 'LIVE PREVIEW';
+  }
 
   useEffect(() => {
     const syncFullscreen = () => {
@@ -217,7 +239,7 @@ export default function TextureStudio({
     };
   }, []);
 
-  function generateMaterial(material: MaterialId = draftMaterial) {
+  function generateMaterial(material: MaterialId) {
     setDraftMaterial(material);
     const changedMaterial = material !== settings.material;
     if (changedMaterial) setResetKey((key) => key + 1);
@@ -228,7 +250,8 @@ export default function TextureStudio({
     const next = changedMaterial ? studioMaterialDefaults(material) : settings;
     setRequestedGeneration(next);
     setSettings(next);
-    if (!changedMaterial)
+    // 同一份贴图还在下载时，直接沿用当前请求。
+    if (!changedMaterial && previewEnabled && !busy)
       void retry().catch(() => {
         toast.error('Unable to regenerate this texture. Please try again.');
       });
@@ -316,8 +339,6 @@ export default function TextureStudio({
 
   function reset() {
     setSettings(studioMaterialDefaults(settings.material));
-    setDraftMaterial(settings.material);
-    setDraftMaterialCategory(appliedMaterialCategory);
     setResetKey((key) => key + 1);
   }
   async function download() {
@@ -384,7 +405,7 @@ export default function TextureStudio({
             <TextureLibrary
               loadCatalog={interacting}
               portalContainer={fullscreen ? frame.current : undefined}
-              preset={getMaterialPreset(draftMaterial)}
+              selectedId={draftMaterial}
               materialCategory={draftMaterialCategory}
               selectMaterial={(material, use) => {
                 setDraftMaterial(material);
@@ -397,6 +418,7 @@ export default function TextureStudio({
               loginDraft={loginDraft}
               generating={
                 busy &&
+                requestedGeneration?.material === settings.material &&
                 draftMaterial === settings.material &&
                 draftMaterialCategory === appliedMaterialCategory
               }
@@ -430,7 +452,7 @@ export default function TextureStudio({
                     aria-live="polite"
                   >
                     <span />
-                    {previewStatus}
+                    {previewStatus()}
                   </div>
                 </div>
               </div>
@@ -451,18 +473,19 @@ export default function TextureStudio({
                   />
                 )}
               <div
-                className={`three-stage ${defaultPreview ? 'default-preview' : ''} ${view === '2d' || waitingForAiPreview ? 'stage-hidden' : ''}`}
+                className={`three-stage ${view === '2d' || waitingForAiPreview ? 'stage-hidden' : ''}`}
               >
                 {!previewEnabled ? (
-                  <div
-                    className="oak-preview"
-                    role="img"
-                    aria-label="Natural oak storage chest"
-                  />
-                ) : (
+                  <output className="viewer-loading">
+                    <span className="loading-orb" aria-hidden="true" />
+                    <span>Loading 3D preview…</span>
+                  </output>
+                ) : error ? null : (
                   <MaterialViewer
                     result={result}
                     settings={settings}
+                    downloaded={downloaded}
+                    onStatusChange={setViewerStatus}
                     loading={
                       !result ||
                       result.material !== settings.material ||
@@ -490,10 +513,10 @@ export default function TextureStudio({
                   </span>
                 </output>
               )}
-              {view === '2d' && !waitingForAiPreview && (
+              {view === '2d' && !waitingForAiPreview && !error && (
                 <div className="flat-panel">
                   <TextureMapThumbnails
-                    image={result?.thumbnailStrip}
+                    image={thumbnailStrip}
                     maps={result?.maps ?? []}
                     selected={selectedMap}
                     onSelect={setChannel}
@@ -578,7 +601,7 @@ export default function TextureStudio({
                 <div className="texture-error" role="alert">
                   <strong>Texture could not load.</strong>
                   <span>{error}</span>
-                  <button type="button" onClick={() => retry()}>
+                  <button type="button" onClick={() => void retry()}>
                     Try again
                   </button>
                 </div>
@@ -609,7 +632,6 @@ export default function TextureStudio({
                   ...settings,
                   seed: Math.floor(Math.random() * 1000000),
                 };
-                setRequestedGeneration(next);
                 setSettings(next);
               }}
             />

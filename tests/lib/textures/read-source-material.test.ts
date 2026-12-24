@@ -34,7 +34,51 @@ it('AI 私有贴图的站内地址在 blob 工作线程中补成网站地址', a
 import { writePngRaster } from '@/lib/textures/png-raster';
 import { defaultMaterialManifest } from '@/lib/textures/default-material-source';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it('贴图持续下载超过两分钟不会中断，停滞后才取消请求', async () => {
+  vi.useFakeTimers();
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  vi.stubGlobal('fetch', async (_url: string, { signal }: RequestInit) => {
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          stream = controller;
+          signal?.addEventListener('abort', () =>
+            controller.error(new Error('下载停滞'))
+          );
+        },
+      })
+    );
+  });
+  const progress = vi.fn();
+  const pending = readSourceMaterial(
+    'external-test',
+    2048,
+    false,
+    'https://source.invalid/',
+    false,
+    {
+      kind: 'images',
+      channels: {},
+      files: [{ name: 'Color.png', url: 'https://source.invalid/Color.png' }],
+    },
+    progress
+  );
+  const stopped = expect(pending).rejects.toThrow('下载停滞');
+  for (let i = 0; i < 5; i++) {
+    await vi.advanceTimersByTimeAsync(30000);
+    stream.enqueue(new Uint8Array(16));
+  }
+  await vi.advanceTimersByTimeAsync(44000);
+  expect(progress).toHaveBeenCalledTimes(5);
+  expect(progress).toHaveBeenLastCalledWith(16);
+  await vi.advanceTimersByTimeAsync(1000);
+  await stopped;
+});
 
 it.each([
   [
@@ -63,7 +107,14 @@ it.each([
   expect(fetchFile).toHaveBeenCalledWith(expectedUrl, expect.any(Object));
 });
 
-it.each([true, false])('默认木纹直读原图，预览模式为 %s', async (preview) => {
+it.each([
+  { preview: true, size: 1024 },
+  { preview: true, size: 2048 },
+  { preview: false, size: 2048 },
+])('默认木纹直读原图，尺寸 $size，预览模式为 $preview', async ({
+  preview,
+  size,
+}) => {
   vi.stubGlobal('location', { origin: 'https://app.invalid' });
   const png = writePngRaster({
     width: 1,
@@ -98,19 +149,23 @@ it.each([true, false])('默认木纹直读原图，预览模式为 %s', async (p
   vi.stubGlobal('fetch', fetchFile);
   const source = await readSourceMaterial(
     'WoodFloor051',
-    2048,
+    size,
     false,
     'https://source.invalid/',
     preview
   );
   expect(fetchFile).toHaveBeenCalledTimes(preview ? 5 : 7);
-  const manifest = defaultMaterialManifest('https://app.invalid', preview);
+  const manifest = defaultMaterialManifest(
+    'https://app.invalid',
+    preview,
+    size
+  );
   if (manifest.kind !== 'images') throw new Error('默认材质应为独立原图');
   expect(fetchFile.mock.calls.map((call) => call[0])).toEqual(
     manifest.files!.map((file) => file.url)
   );
   expect(source.maps.find((map) => map.channel === 'normal')?.filename).toBe(
-    'WoodFloor051_2K-PNG_NormalGL.png'
+    `WoodFloor051_${size === 1024 ? '1K' : '2K'}-PNG_NormalGL.png`
   );
   expect(Object.keys(source.pixels).sort()).toEqual([
     'color',

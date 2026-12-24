@@ -1,6 +1,7 @@
 'use server';
 
 import { getUserCredits } from '@/credits/credits';
+import { hasStudioReviewAccess } from '@/credits/review-access';
 import { userActionClient } from '@/lib/safe-action';
 
 /**
@@ -9,6 +10,7 @@ import { userActionClient } from '@/lib/safe-action';
 export const getCreditBalanceAction = userActionClient.action(
   async ({ ctx }) => {
     try {
+      await hasStudioReviewAccess(ctx.user);
       const credits = await getUserCredits(ctx.user.id);
       return { success: true, credits };
     } catch (error) {

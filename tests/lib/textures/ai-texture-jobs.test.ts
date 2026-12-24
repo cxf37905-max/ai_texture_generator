@@ -73,6 +73,7 @@ const fixture = vi.hoisted(() => {
     table,
     db,
     prepare: vi.fn(),
+    screen: vi.fn(),
     charge: vi.fn(),
     refund: vi.fn(),
     submit: vi.fn(),
@@ -217,6 +218,11 @@ describe('相同内容的任务先确认，再扣分', () => {
 });
 
 vi.mock('server-only', () => ({}));
+vi.mock('@/lib/textures/texture-safety', () => ({
+  screenTexturePrompt: fixture.screen,
+  recordTextureOutput: vi.fn(),
+  TextureSafetyError: class extends Error {},
+}));
 vi.mock('@/db', () => ({ getDb: async () => fixture.db }));
 vi.mock('@/db/schema', () => ({ textureGeneration: fixture.table }));
 vi.mock('drizzle-orm', () => ({
@@ -272,6 +278,7 @@ const input = {
 
 beforeEach(() => {
   fixture.rows.clear();
+  fixture.screen.mockResolvedValue('REQ_allowed');
   vi.clearAllMocks();
   fixture.prepare.mockResolvedValue({ prompt: 'prepared' });
   fixture.charge.mockResolvedValue(undefined);
@@ -282,6 +289,15 @@ beforeEach(() => {
 });
 
 describe('AI 材质任务的积分和重试', () => {
+  it('安全检查失败时不上传素材、不扣积分、不提交生成', async () => {
+    fixture.screen.mockRejectedValue(new Error('Blocked'));
+    await expect(createAiTextureJob('owner', input)).rejects.toThrow('Blocked');
+    expect(fixture.screen).toHaveBeenCalledTimes(1);
+    expect(fixture.prepare).not.toHaveBeenCalled();
+    expect(fixture.charge).not.toHaveBeenCalled();
+    expect(fixture.submit).not.toHaveBeenCalled();
+    expect(fixture.rows.size).toBe(0);
+  });
   it.each([
     ['description', 1024, 5],
     ['description', 2048, 15],

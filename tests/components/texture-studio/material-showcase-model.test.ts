@@ -36,6 +36,10 @@ function preparedMesh(materialSlots = [true]) {
 beforeEach(() => {
   vi.clearAllMocks();
   fixtures.read.mockImplementation(async () => [preparedMesh()]);
+  fixtures.load.mockImplementation(async () => ({
+    meshes: [],
+    dispose: vi.fn(),
+  }));
 });
 it('有机表面读取真实牛头的预计算文件', async () => {
   const selected = new MeshBasicMaterial();
@@ -67,7 +71,9 @@ it.each([
     asset,
     true
   );
-  expect(fixtures.load).not.toHaveBeenCalled();
+  expect(fixtures.load).toHaveBeenCalledTimes(
+    asset === 'storage-chest' ? 1 : 0
+  );
   expect(fixtures.subdivide).not.toHaveBeenCalled();
   expect((result.model.children[0] as Mesh).material).toBe(selected);
   expect([...(result.model.children[0] as Mesh).geometry.index!.array]).toEqual(
@@ -96,7 +102,7 @@ it('无细分对比读取原网格文件，保留模型原来的朝向', async (
   preview.dispose();
   material.dispose();
 });
-it('箱子的锁扣等非贴图槽位继续使用原始材质', async () => {
+it('箱子和锁扣并行加载，非贴图槽位继续使用原始材质', async () => {
   fixtures.read.mockResolvedValue([preparedMesh([true, false])]);
   const selected = new MeshBasicMaterial();
   const original = new MeshBasicMaterial();
@@ -109,11 +115,14 @@ it('箱子的锁扣等非贴图槽位继续使用原始材质', async () => {
     meshes: [surface],
     dispose,
   });
-  const preview = await createShowcaseModel(
+  const pending = createShowcaseModel(
     'table',
     selected,
     'https://assets.invalid/'
   );
+  expect(fixtures.read).toHaveBeenCalledTimes(1);
+  expect(fixtures.load).toHaveBeenCalledTimes(1);
+  const preview = await pending;
   expect((preview.model.children[0] as Mesh).material).toEqual([
     selected,
     hardware,
@@ -124,6 +133,17 @@ it('箱子的锁扣等非贴图槽位继续使用原始材质', async () => {
   selected.dispose();
   original.dispose();
   hardware.dispose();
+});
+it('木箱几何数据出错时释放已下载的锁扣', async () => {
+  const dispose = vi.fn();
+  fixtures.read.mockRejectedValue(new Error('HTTP 503'));
+  fixtures.load.mockResolvedValue({ meshes: [], dispose });
+  const selected = new MeshBasicMaterial();
+  await expect(
+    createShowcaseModel('table', selected, 'https://assets.invalid/')
+  ).rejects.toThrow('HTTP 503');
+  expect(dispose).toHaveBeenCalledOnce();
+  selected.dispose();
 });
 it('文件下载失败时明确报错，不退回现场重算', async () => {
   fixtures.read.mockRejectedValue(new Error('HTTP 503'));

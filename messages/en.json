@@ -485,7 +485,7 @@
       "title": "Admin",
       "orders": {
         "title": "Orders",
-        "description": "Paid orders and their credits. Used credits include expired credits. Refund buttons submit directly to Dodo; credits are reclaimed after the refund succeeds.",
+        "description": "This view covers legacy orders only. Manage new subscriptions and refunds in the Waffo dashboard. Credits are reclaimed after a successful refund.",
         "testMode": "Test mode",
         "liveMode": "Live mode",
         "customer": "Orders for {name}",

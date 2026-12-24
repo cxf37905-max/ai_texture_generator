@@ -20,7 +20,7 @@ export async function GET(
       : key.endsWith('.glb')
         ? 'model/gltf-binary'
         : 'application/octet-stream',
-    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Cache-Control': 'public, max-age=31536000, s-maxage=31536000, immutable',
     'X-Content-Type-Options': 'nosniff',
   });
   // Node 的 fetch 已解开上游 gzip；重新流式压缩，避免转发错误的编码或长度。

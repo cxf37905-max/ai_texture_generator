@@ -13,11 +13,10 @@ import {
   materialDisplayName,
   pickMaterialVariant,
 } from '@/lib/textures/material-list';
-import { useId, useMemo } from 'react';
+import { useId, useMemo, useState } from 'react';
 import useSWR from 'swr';
 import {
   availableMaterialPresets,
-  type getMaterialPreset,
   type MaterialId,
 } from '@/lib/textures/material-presets';
 import {
@@ -88,7 +87,7 @@ const materialOptions = availableMaterialPresets.map((preset) => ({
 }));
 export function TextureLibrary({
   loadCatalog,
-  preset,
+  selectedId,
   portalContainer,
   materialCategory,
   selectMaterial,
@@ -101,7 +100,7 @@ export function TextureLibrary({
 }: {
   loadCatalog: boolean;
   portalContainer?: HTMLElement | null;
-  preset: ReturnType<typeof getMaterialPreset>;
+  selectedId: MaterialId | null;
   materialCategory: MaterialCategory;
   selectMaterial: (id: MaterialId, category: MaterialCategory) => void;
   generate: (material: MaterialId) => void;
@@ -112,6 +111,7 @@ export function TextureLibrary({
   loginDraft?: TextureLoginDraft;
 }) {
   const methodGroupId = useId();
+  const [missingSelection, setMissingSelection] = useState(false);
   const { data: catalog, error: catalogError } = useSWR<{
     materials: LibraryMaterial[];
   }>(
@@ -158,6 +158,7 @@ export function TextureLibrary({
     };
   }, [catalog]);
   function selectCatalogMaterial(id: MaterialId, category: MaterialCategory) {
+    setMissingSelection(false);
     const external = catalog?.materials.find((preset) => preset.id === id);
     if (external)
       registerExternalMaterial({
@@ -167,11 +168,15 @@ export function TextureLibrary({
     selectMaterial(id, category);
   }
   function generateFromGroup() {
+    if (!selectedId) {
+      setMissingSelection(true);
+      return;
+    }
     const options =
       categories.find(({ id }) => id === materialCategory)?.options ??
       materials;
-    const group = options.find(({ variants }) => variants.includes(preset.id));
-    const material = pickMaterialVariant(group?.variants ?? [preset.id]);
+    const group = options.find(({ variants }) => variants.includes(selectedId));
+    const material = pickMaterialVariant(group?.variants ?? [selectedId]);
     const external = catalog?.materials.find(({ id }) => id === material);
     if (external)
       registerExternalMaterial({
@@ -195,7 +200,10 @@ export function TextureLibrary({
                 type="radio"
                 name={methodGroupId}
                 checked={method === id}
-                onChange={() => changeMethod(id)}
+                onChange={() => {
+                  setMissingSelection(false);
+                  changeMethod(id);
+                }}
               />
               <span>{label}</span>
             </label>
@@ -230,17 +238,26 @@ export function TextureLibrary({
                       label={label}
                       placeholder="Search this category…"
                       value={
-                        options.find(({ variants }) =>
-                          variants.includes(preset.id)
-                        )?.value ?? preset.id
+                        selectedId && materialCategory === id
+                          ? (options.find(({ variants }) =>
+                              variants.includes(selectedId)
+                            )?.value ?? selectedId)
+                          : undefined
                       }
                       options={options}
-                      category={{ active: materialCategory === id }}
+                      category={{
+                        active: !!selectedId && materialCategory === id,
+                      }}
                       onChange={(idValue) => selectCatalogMaterial(idValue, id)}
                     />
                   ))}
                 </fieldset>
               </div>
+              {missingSelection && !selectedId && (
+                <p className="texture-selection-error" role="alert">
+                  Please select a texture first.
+                </p>
+              )}
               <TextureGenerateButton
                 cost={0}
                 status={generating ? 'generating' : 'ready'}

@@ -33,7 +33,7 @@ export function TextureCombobox<Value extends string>({
   loading?: boolean;
   label: string;
   placeholder: string;
-  value: Value;
+  value: Value | undefined;
   options: readonly TextureOption<Value>[];
   onChange: (value: Value) => void;
   category?: { active: boolean };
@@ -144,7 +144,7 @@ export function TextureCombobox<Value extends string>({
       const start = Math.max(0, selectedIndex - pageSize / 2);
       setVisibleStart(start);
       setVisibleLimit(start + pageSize);
-      setHighlighted(selectedIndex >= 0 ? value : '');
+      setHighlighted(selectedIndex >= 0 && value ? value : '');
       const rect = (
         categoryTrigger.current ?? anchor.current
       )?.getBoundingClientRect();

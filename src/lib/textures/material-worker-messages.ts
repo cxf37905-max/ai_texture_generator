@@ -27,6 +27,7 @@ interface MaterialRequest {
 }
 
 export type TextureWorkerRequest =
+  | { type: 'thumbnails'; maps: MaterialMapPreview[]; size: number }
   | ({ type: 'preview' } & MaterialRequest)
   | ({
       type: 'export';
@@ -40,11 +41,12 @@ export type TextureWorkerRequest =
 
 export type TextureWorkerResult =
   | (Pick<TextureResult, 'size' | 'renderSettings' | 'maps'> & {
-      thumbnailStrip: Blob;
+      thumbnailStrip?: Blob;
       originalPreview: OriginalPreviewMaps;
     })
   | Blob;
 
 export type TextureWorkerResponse =
+  | { id: number; downloaded: number }
   | { id: number; result: TextureWorkerResult }
   | { id: number; error: string };

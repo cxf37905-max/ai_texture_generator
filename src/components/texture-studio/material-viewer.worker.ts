@@ -18,6 +18,10 @@ import { connectDisplacementSeamWeights } from './displacement-seam-shader';
 import { resetPreviewView } from './preview-view';
 import { readPreparedShowcaseModel } from './read-prepared-showcase-model';
 import { readHeightPng } from '@/lib/textures/read-height-png';
+import {
+  acceptPreviewDownloads,
+  downloadPreviewAsset,
+} from '@/lib/textures/preview-download';
 import type { OriginalPreviewMaps } from '@/lib/textures/material-worker-messages';
 import { connectPreviewMaterialControls } from './preview-material-controls';
 import {
@@ -54,6 +58,7 @@ interface PreviewMaterial {
 export type PreviewMessage =
   | {
       type: 'init';
+      downloads: Record<string, MessagePort>;
       canvas: OffscreenCanvas;
       pixelRatio: number;
       assetRoot: string;
@@ -137,7 +142,9 @@ function createPreview(
     studioLightingLoading ??= (async () => {
       const pmrem = new THREE.PMREMGenerator(renderer);
       try {
-        const hdr = await new HDRLoader().loadAsync(environmentUrl);
+        const hdr = await downloadPreviewAsset(environmentUrl, (address) =>
+          new HDRLoader().loadAsync(address)
+        );
         hdr.mapping = THREE.EquirectangularReflectionMapping;
         environment = pmrem.fromEquirectangular(hdr);
         hdr.dispose();
@@ -184,6 +191,7 @@ function createPreview(
   let previousTime = 0;
   let textures: THREE.Texture[] = [];
   let materialLoading = false;
+  let upgrading = false;
   let materialRequest = 0;
   let loadedSource: { key: string; size: number } | undefined;
   let texturePattern:
@@ -297,7 +305,7 @@ function createPreview(
     if (needsDraw || cameraMoved || rotating) {
       needsDraw = false;
       renderer.render(scene, camera);
-      if (!ready) {
+      if (!ready && !upgrading) {
         ready = true;
         self.postMessage({ type: 'ready', revision });
       }
@@ -389,12 +397,17 @@ function createPreview(
     } = message;
     const { width, height } = dimensions ?? { width: size, height: size };
     const request = ++materialRequest;
+    upgrading =
+      loadedSource?.key === sourceKey &&
+      loadedSource.size === 1024 &&
+      size === 2048;
     if (loadedSource?.key === sourceKey && loadedSource.size === size) {
       applyPreviewValues(message);
       materialLoading = false;
       return;
     }
-    materialLoading = true;
+    // 解码高清贴图时继续绘制上一帧材质，沿用相机、当前旋转和调节值。
+    materialLoading = !upgrading;
     const sourceBitmaps = new Map<keyof TextureResult['pixels'], ImageBitmap>();
     const readableMaps = sourceMaps.filter(
       (map) =>
@@ -611,6 +624,7 @@ function createPreview(
     )
       material.needsUpdate = true;
     loadedSource = { key: sourceKey, size };
+    upgrading = false;
     materialLoading = false;
   }
 
@@ -625,6 +639,14 @@ function createPreview(
       .catch((error) => {
         if (request !== materialRequest) return;
         materialLoading = false;
+        if (upgrading) {
+          upgrading = false;
+          console.warn(
+            'Keeping the current preview after texture decoding failed.',
+            error
+          );
+          return;
+        }
         self.postMessage({
           type: 'error',
           message:
@@ -686,7 +708,8 @@ function createPreview(
 let updatePreview: ReturnType<typeof createPreview> | undefined;
 self.onmessage = ({ data }: MessageEvent<PreviewMessage>) => {
   try {
-    if (data.type === 'init')
+    if (data.type === 'init') {
+      acceptPreviewDownloads(data.downloads);
       updatePreview = createPreview(
         data.canvas,
         data.pixelRatio,
@@ -694,7 +717,7 @@ self.onmessage = ({ data }: MessageEvent<PreviewMessage>) => {
         data.environmentUrl,
         data.modelsRoot
       );
-    else updatePreview?.(data);
+    } else updatePreview?.(data);
   } catch (error) {
     self.postMessage({
       type: 'error',

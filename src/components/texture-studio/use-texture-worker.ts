@@ -27,6 +27,7 @@ interface PendingTexture {
   resolve: (result: TextureWorkerResult) => void;
   reject: (error: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
+  progress: (bytes: number) => void;
 }
 
 const cachedPreviewKeys: string[] = [];
@@ -43,13 +44,17 @@ export function useTextureWorker(
   previewSize: PreviewSize = 2048,
   previewShape?: ModelShape,
   selectedChannel = 'color',
-  enabled = true
+  enabled = true,
+  showMaps = false,
+  frameReady = false
 ) {
   const previewWorker = useRef<Worker | null>(null);
   const sequence = useRef(0);
   const requests = useRef(new Map<number, PendingTexture>());
   const { cache } = useSWRConfig();
   const [ready, setReady] = useState(false);
+  const [downloaded, setDownloaded] = useState(0);
+  const latestPreview = useRef(0);
   const [debouncedSettings, setDebouncedSettings] = useState(settings);
 
   useEffect(() => {
@@ -83,6 +88,10 @@ export function useTextureWorker(
       }: MessageEvent<TextureWorkerResponse>) => {
         const pending = requests.current.get(message.id);
         if (!pending) return;
+        if ('downloaded' in message) {
+          pending.progress(message.downloaded);
+          return;
+        }
         clearTimeout(pending.timeout);
         requests.current.delete(message.id);
         if ('error' in message) pending.reject(new Error(message.error));
@@ -105,16 +114,34 @@ export function useTextureWorker(
     const worker = owner.current;
     return new Promise<TextureWorkerResult>((resolve, reject) => {
       const id = ++sequence.current;
-      const timeout = setTimeout(() => {
+      if (request.type === 'preview') {
+        latestPreview.current = id;
+        setDownloaded(0);
+      }
+      const expire = () => {
         requests.current.delete(id);
         reject(
           new Error('Texture processing took too long. Please try again.')
         );
-      }, 120000);
-      requests.current.set(id, { worker, resolve, reject, timeout });
+      };
+      const pending: PendingTexture = {
+        worker,
+        resolve,
+        reject,
+        timeout: setTimeout(expire, 120000),
+        progress(bytes) {
+          clearTimeout(pending.timeout);
+          pending.timeout = setTimeout(expire, 120000);
+          if (latestPreview.current === id) setDownloaded(bytes);
+        },
+      };
+      requests.current.set(id, pending);
       worker.postMessage({
         ...request,
-        externalPreset: getExternalMaterial(request.settings.material),
+        externalPreset:
+          request.type === 'thumbnails'
+            ? undefined
+            : getExternalMaterial(request.settings.material),
         id,
       });
     });
@@ -132,9 +159,16 @@ export function useTextureWorker(
     [requestTexture]
   );
 
+  // 只在首次打开默认木纹时分阶段加载。用不同的缓存键隔离后台请求和用户的新选择。
+  const [fullSize, setFullSize] = useState(() =>
+    Boolean(cache.get(defaultPreviewKey)?.data)
+  );
+  const starter =
+    settings.material === 'wood' && previewSize === 2048 && !fullSize;
+  const loadSize = starter ? 1024 : previewSize;
   const { data, error, isValidating, mutate } = useSWR<TexturePreview, Error>(
     ready && enabled
-      ? ['source-author-preview-v10', settings.material, previewSize]
+      ? ['source-author-preview-v10', settings.material, loadSize]
       : null,
     async ([, material, size]: [
       string,
@@ -193,6 +227,33 @@ export function useTextureWorker(
     }
   );
 
+  const result = data?.material === settings.material ? data : null;
+  useEffect(() => {
+    if (!starter || error || showMaps || (frameReady && result))
+      setFullSize(true);
+  }, [starter, error, showMaps, frameReady, result]);
+  const upgrading =
+    result?.material === 'wood' && result.size === 1024 && loadSize === 2048;
+  const blockingError = !starter && !upgrading && error;
+  const loading = !upgrading && isValidating;
+  const { data: thumbnails } = useSWR(
+    showMaps && result && !result.thumbnailStrip
+      ? (['texture-thumbnails', result] as const)
+      : null,
+    ([, preview]) =>
+      requestImage({
+        type: 'thumbnails',
+        maps: preview.maps,
+        size: preview.size,
+      }),
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      revalidateIfStale: false,
+      shouldRetryOnError: false,
+    }
+  );
+
   const mapSettings =
     debouncedSettings.material === settings.material
       ? debouncedSettings
@@ -226,14 +287,16 @@ export function useTextureWorker(
   );
 
   return {
-    result: data?.material === settings.material ? data : null,
+    result,
+    thumbnailStrip: result?.thumbnailStrip ?? thumbnails,
+    downloaded,
     busy:
       enabled &&
-      !error &&
-      (data?.material !== settings.material || isValidating),
-    error: error
-      ? 'Unable to load this texture right now. Please try again.'
-      : null,
+      (loading || (!blockingError && data?.material !== settings.material)),
+    error:
+      blockingError && !loading
+        ? 'Unable to load this texture right now. Please try again.'
+        : null,
     retry: () => mutate(),
     createMap,
     cachedMap: (preview: TexturePreview, channel: string, tiled: boolean) =>
@@ -247,8 +310,8 @@ export function useTextureWorker(
       const firstOakExport = !data && settings.material === 'wood';
       if (
         (!firstOakExport &&
-          (data?.material !== settings.material || isValidating)) ||
-        error
+          (data?.material !== settings.material || loading)) ||
+        blockingError
       )
         return Promise.reject(
           new Error('Wait for the texture preview to finish.')

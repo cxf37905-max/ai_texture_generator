@@ -1,5 +1,6 @@
 import { type Material, Mesh, Texture } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { downloadPreviewAsset } from '@/lib/textures/preview-download';
 
 export function openAssetUrl(root: string, file: string) {
   return new URL(`showcase/v1-${file}`, root).href;
@@ -7,12 +8,17 @@ export function openAssetUrl(root: string, file: string) {
 
 export async function loadOpenModel(root: string, asset: string) {
   const url = openAssetUrl(root, `${asset}.glb`);
-  const response = await fetch(url);
-  if (!response.ok)
-    throw new Error(`Failed to load model ${asset} (HTTP ${response.status}).`);
+  const buffer = await downloadPreviewAsset(url, async (address) => {
+    const response = await fetch(address);
+    if (!response.ok)
+      throw new Error(
+        `Failed to load model ${asset} (HTTP ${response.status}).`
+      );
+    return response.arrayBuffer();
+  });
 
   const { scene } = await new GLTFLoader().parseAsync(
-    await response.arrayBuffer(),
+    buffer,
     new URL('.', url).href
   );
   const meshes: Mesh[] = [];
@@ -40,4 +46,3 @@ export async function loadOpenModel(root: string, asset: string) {
     },
   };
 }
-

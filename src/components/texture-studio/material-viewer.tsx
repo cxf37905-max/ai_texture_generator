@@ -18,11 +18,15 @@ import {
 } from '@/lib/textures/texture-asset-path';
 import { useEffect, useRef, useState } from 'react';
 import type { PreviewMessage } from './material-viewer.worker';
+import models from '@/lib/textures/catalog/prepared-models.json';
+import { startPreviewDownloads } from '@/lib/textures/preview-download';
 
 interface ViewerProps {
   result: TexturePreview | null;
   settings: MaterialSettings;
   loading: boolean;
+  downloaded: number;
+  onStatusChange: (status: 'loading' | 'ready' | 'failed') => void;
   shape: ModelShape;
   active: boolean;
   autoRotate: boolean;
@@ -44,6 +48,7 @@ interface PreviewRenderer {
   worker: Worker;
   ready: boolean;
   revision: number;
+  release: () => void;
   frame?: ViewerFrame;
   material: { result: TexturePreview; settings: MaterialSettings } | null;
 }
@@ -51,7 +56,10 @@ interface PreviewRenderer {
 // 同一标签页只留一套 3D 资源，离开首页时暂停，返回时接回画布。
 let cachedRenderer: PreviewRenderer | null = null;
 
-function getPreviewRenderer(): PreviewRenderer | null {
+function getPreviewRenderer(
+  shape: ModelShape,
+  subdivide: boolean
+): PreviewRenderer | null {
   if (cachedRenderer) return cachedRenderer;
   const canvas = document.createElement('canvas');
   if (!canvas.transferControlToOffscreen) return null;
@@ -61,18 +69,21 @@ function getPreviewRenderer(): PreviewRenderer | null {
     new URL('./material-viewer.worker.ts', import.meta.url),
     { type: 'module' }
   );
+  const controller = new AbortController();
   const preview: PreviewRenderer = {
     canvas,
     worker,
     ready: false,
     revision: 0,
+    release,
     material: null,
   };
-  const release = () => {
+  function release() {
+    controller.abort();
     worker.terminate();
     canvas.remove();
     if (cachedRenderer === preview) cachedRenderer = null;
-  };
+  }
   worker.addEventListener('error', release);
   worker.addEventListener(
     'message',
@@ -93,16 +104,25 @@ function getPreviewRenderer(): PreviewRenderer | null {
   );
   canvas.setAttribute('role', 'img');
   cachedRenderer = preview;
+  const assetRoot = textureAssetRoot(window.location.origin);
+  const environmentUrl = environmentHdrUrl(window.location.origin);
+  const urls = [];
+  if (environmentUrl === `${location.origin}/environments/studio-4k.hdr`)
+    urls.push(environmentUrl);
+  if (shape === 'table' && subdivide)
+    urls.push(new URL(models['storage-chest'].current.file, assetRoot).href);
+  const downloads = startPreviewDownloads(urls, controller.signal);
   worker.postMessage(
     {
       type: 'init',
       canvas: surface,
-      assetRoot: textureAssetRoot(window.location.origin),
-      environmentUrl: environmentHdrUrl(window.location.origin),
+      assetRoot,
+      environmentUrl,
+      downloads,
       modelsRoot: cubeModelRoot(window.location.origin),
       pixelRatio: Math.min(window.devicePixelRatio, 1.5),
     } satisfies PreviewMessage,
-    [surface]
+    [surface, ...Object.values(downloads)]
   );
   return preview;
 }
@@ -205,6 +225,8 @@ export default function MaterialViewer({
   result,
   settings,
   loading,
+  downloaded,
+  onStatusChange,
   shape,
   active,
   autoRotate,
@@ -250,7 +272,7 @@ export default function MaterialViewer({
     const container = host.current;
     if (!container) return;
     setFailed(false);
-    const preview = getPreviewRenderer();
+    const preview = getPreviewRenderer(shape, subdivide);
     if (!preview) {
       setFailed(true);
       return;
@@ -408,19 +430,42 @@ export default function MaterialViewer({
       } satisfies PreviewMessage);
   }, [preloadModels, retryKey]);
 
+  const upgrading =
+    renderedFrame?.result?.material === 'wood' &&
+    renderedFrame.result.size === 1024 &&
+    result?.material === 'wood' &&
+    result.size === 2048;
   const waiting =
     loading ||
-    !ready ||
-    renderedFrame?.result !== result ||
+    (!upgrading && (!ready || renderedFrame?.result !== result)) ||
     renderedFrame?.shape !== shape ||
     renderedFrame?.tiled !== tiled ||
     renderedFrame?.subdivide !== subdivide;
+
+  useEffect(() => {
+    onStatusChange(failed ? 'failed' : waiting ? 'loading' : 'ready');
+  }, [failed, waiting, onStatusChange]);
+
+  // 贴图有自己的下载计时。这里只给可见且应该出画面的场景计时。
+  useEffect(() => {
+    if (failed || loading || !waiting || !active || !visible) return;
+    const preview = rendererRef.current;
+    if (!preview) return;
+    const timer = setTimeout(() => {
+      if (preview.ready || rendererRef.current !== preview) return;
+      preview.release();
+      rendererRef.current = null;
+      setFailed(true);
+    }, 120000);
+    return () => clearTimeout(timer);
+  }, [active, failed, loading, result, shape, visible, waiting]);
 
   return (
     <div
       className="material-viewer"
       ref={host}
       data-testid="material-viewer"
+      data-rendered-size={renderedFrame?.result?.size}
       data-mesh-mode={waiting ? 'loading' : subdivide ? 'current' : 'original'}
     >
       {failed ? (
@@ -434,7 +479,13 @@ export default function MaterialViewer({
       ) : waiting ? (
         <output className="viewer-loading">
           <span className="loading-orb" />
-          <span>{loading ? 'Loading 3D preview…' : 'Setting the scene…'}</span>
+          <span>
+            {loading
+              ? downloaded >= 100_000
+                ? `Loading textures… ${(downloaded / 1_000_000).toFixed(1)} MB`
+                : 'Loading textures…'
+              : 'Loading model and lighting…'}
+          </span>
         </output>
       ) : null}
     </div>

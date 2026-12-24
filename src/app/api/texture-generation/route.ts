@@ -11,6 +11,7 @@ import {
 import { aiTexturePrices } from '@/lib/textures/ai-texture-config';
 import { retryTexturePreparation } from '@/lib/textures/retry-texture-preparation';
 import { DuplicateAiTextureError } from '@/lib/textures/duplicate-ai-texture-error';
+import { TextureSafetyError } from '@/lib/textures/texture-safety';
 import {
   AI_TEXTURE_FILE_SIZE_ERROR,
   AI_TEXTURE_MAX_UPLOAD_SIZE,
@@ -75,6 +76,11 @@ export async function POST(request: Request) {
     );
     return NextResponse.json(publicAiTextureJob(job), { status: 202 });
   } catch (error) {
+    if (error instanceof TextureSafetyError)
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.status }
+      );
     if (error instanceof DuplicateAiTextureError)
       return NextResponse.json(
         { code: 'DUPLICATE_GENERATION', error: error.message },

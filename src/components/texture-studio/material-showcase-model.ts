@@ -13,10 +13,21 @@ export async function createShowcaseModel(
 ) {
   const definition = shape === 'sphere' ? undefined : showcaseModels[shape];
   const asset = definition?.asset ?? 'sphere';
-  const meshes = await readPreparedShowcaseModel(root, asset, subdivide);
+  // 默认木箱的锁扣一直需要原始材质，不必等大模型下载、解码后才取。
+  const [geometry, hardware] = await Promise.allSettled([
+    readPreparedShowcaseModel(root, asset, subdivide),
+    asset === 'storage-chest' ? loadOpenModel(root, asset) : undefined,
+  ]);
+  if (geometry.status === 'rejected') {
+    if (hardware.status === 'fulfilled') hardware.value?.dispose();
+    throw geometry.reason;
+  }
+  const meshes = geometry.value;
   let original: Awaited<ReturnType<typeof loadOpenModel>> | undefined;
   try {
-    if (meshes.some((mesh) => mesh.materialSlots.includes(false)))
+    if (hardware.status === 'rejected') throw hardware.reason;
+    original = hardware.value;
+    if (!original && meshes.some((mesh) => mesh.materialSlots.includes(false)))
       original = await loadOpenModel(
         shape === 'cube' ? modelsRoot : root,
         asset

@@ -1,6 +1,7 @@
 'use server';
 
 import { getDb } from '@/db';
+import { hasStudioReviewAccess } from '@/credits/review-access';
 import { payment } from '@/db/schema';
 import { findPlanByPriceId, getAllPricePlans } from '@/lib/price-plan';
 import { userActionClient } from '@/lib/safe-action';
@@ -160,6 +161,15 @@ export const getCurrentPlanAction = userActionClient
         };
       }
 
+      if (await hasStudioReviewAccess(ctx.user)) {
+        return {
+          success: true,
+          data: {
+            currentPlan: plans.find((plan) => plan.id === 'studio') ?? null,
+            subscription: null,
+          },
+        };
+      }
       // Default to free plan
       console.log('Check current plan, return free plan');
       return {

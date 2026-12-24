@@ -17,8 +17,7 @@ export function HomepagePricing() {
         </div>
         <p>
           The texture generator is free and unlimited in From Selection. Choose
-          a monthly plan when you want AI-generated textures from your own text,
-          images, and photos.
+          a monthly or yearly plan to generate textures from text or images.
         </p>
       </div>
       <PricingTable className="th-pricing-plans" />
