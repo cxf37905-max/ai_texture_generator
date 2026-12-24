@@ -386,6 +386,7 @@ function createPreview(
       sourceKey,
       source: {
         maps: sourceMaps,
+        decodedHeight,
         pixels,
         colorAlpha,
         dimensions,
@@ -411,6 +412,7 @@ function createPreview(
     const sourceBitmaps = new Map<keyof TextureResult['pixels'], ImageBitmap>();
     const readableMaps = sourceMaps.filter(
       (map) =>
+        !(decodedHeight && map.channel === 'height') &&
         map.channel &&
         [
           'color',
@@ -451,15 +453,23 @@ function createPreview(
       | { pixels: Float32Array; width: number; height: number }
       | undefined;
     const sourceHeight = readableMaps.find((map) => map.channel === 'height');
-    if (sourceHeight) {
+    if (decodedHeight || sourceHeight) {
       try {
-        const bytes = new Uint8Array(await sourceHeight.image.arrayBuffer());
-        if (bytes[0] === 137 && bytes[1] === 80 && bytes[24] === 16) {
-          const header = new DataView(bytes.buffer);
-          const width = header.getUint32(16),
-            height = header.getUint32(20);
-          const values = readHeightPng(bytes, width, height);
-          if (values) nativeHeight = { pixels: values, width, height };
+        if (decodedHeight) {
+          const pixels = new Float32Array(await decodedHeight.arrayBuffer());
+          const dimensions = pixelDimensions?.height ?? { width, height };
+          if (pixels.length !== dimensions.width * dimensions.height)
+            throw new Error('Unexpected height map dimensions.');
+          nativeHeight = { pixels, ...dimensions };
+        } else if (sourceHeight) {
+          const bytes = new Uint8Array(await sourceHeight.image.arrayBuffer());
+          if (bytes[0] === 137 && bytes[1] === 80 && bytes[24] === 16) {
+            const header = new DataView(bytes.buffer);
+            const width = header.getUint32(16),
+              height = header.getUint32(20);
+            const values = readHeightPng(bytes, width, height);
+            if (values) nativeHeight = { pixels: values, width, height };
+          }
         }
       } catch (error) {
         for (const bitmap of sourceBitmaps.values()) bitmap.close();
@@ -469,10 +479,6 @@ function createPreview(
     if (request !== materialRequest) {
       for (const bitmap of sourceBitmaps.values()) bitmap.close();
       return;
-    }
-    for (const texture of textures) {
-      if (texture.image instanceof ImageBitmap) texture.image.close();
-      texture.dispose();
     }
     const firstMaterial = material.map === null;
     const hadMetalness = material.metalnessMap !== null;
@@ -526,6 +532,54 @@ function createPreview(
     const primaryTextures = previewChannels.map((channel) =>
       createTexture(channel, renderedPixels[channel])
     );
+    const occlusionMap = createTexture('occlusion');
+    let heightMap: THREE.Texture | null = null;
+    if (nativeHeight) {
+      sourceBitmaps.get('height')?.close();
+      heightMap = new THREE.DataTexture(
+        nativeHeight.pixels,
+        nativeHeight.width,
+        nativeHeight.height,
+        THREE.RedFormat,
+        THREE.FloatType
+      );
+      heightMap.wrapS = heightMap.wrapT = THREE.RepeatWrapping;
+      heightMap.flipY = true;
+      const linearHeight =
+        !pixelated && renderer.extensions.has('OES_texture_float_linear');
+      heightMap.magFilter = !linearHeight
+        ? THREE.NearestFilter
+        : THREE.LinearFilter;
+      heightMap.minFilter = heightMap.magFilter;
+      heightMap.generateMipmaps = false;
+      heightMap.needsUpdate = true;
+    } else {
+      heightMap = createTexture('height');
+    }
+    if (upgrading) {
+      // Stage GPU uploads while the old set is still rotating. Swap all maps together.
+      const pending = [...primaryTextures, occlusionMap, heightMap].filter(
+        (texture) => texture !== null
+      );
+      let prepared = false;
+      try {
+        for (const texture of pending) {
+          renderer.initTexture(texture);
+          await new Promise<void>((resolve) => setTimeout(resolve, 18));
+          if (request !== materialRequest || lost) return;
+        }
+        prepared = true;
+      } finally {
+        if (!prepared) {
+          for (const texture of pending) texture.dispose();
+          for (const bitmap of sourceBitmaps.values()) bitmap.close();
+        }
+      }
+    }
+    for (const texture of textures) {
+      if (texture.image instanceof ImageBitmap) texture.image.close();
+      texture.dispose();
+    }
     [
       material.map,
       material.normalMap,
@@ -533,7 +587,6 @@ function createPreview(
       material.metalnessMap,
     ] = primaryTextures;
     textures = primaryTextures.filter((texture) => texture !== null);
-    const occlusionMap = createTexture('occlusion');
     material.aoMap = occlusionMap;
     material.aoMapIntensity = 1;
     if (occlusionMap) textures.push(occlusionMap);
@@ -577,29 +630,6 @@ function createPreview(
     material.anisotropyMap = anisotropyMap;
     material.anisotropy = anisotropyMap ? 1 : 0;
     if (anisotropyMap) textures.push(anisotropyMap);
-    let heightMap: THREE.Texture | null = null;
-    if (nativeHeight) {
-      sourceBitmaps.get('height')?.close();
-      heightMap = new THREE.DataTexture(
-        nativeHeight.pixels,
-        nativeHeight.width,
-        nativeHeight.height,
-        THREE.RedFormat,
-        THREE.FloatType
-      );
-      heightMap.wrapS = heightMap.wrapT = THREE.RepeatWrapping;
-      heightMap.flipY = true;
-      const linearHeight =
-        !pixelated && renderer.extensions.has('OES_texture_float_linear');
-      heightMap.magFilter = !linearHeight
-        ? THREE.NearestFilter
-        : THREE.LinearFilter;
-      heightMap.minFilter = heightMap.magFilter;
-      heightMap.generateMipmaps = false;
-      heightMap.needsUpdate = true;
-    } else {
-      heightMap = createTexture('height');
-    }
     material.displacementMap = heightMap;
     if (heightMap) textures.push(heightMap);
     applyPreviewValues(message);

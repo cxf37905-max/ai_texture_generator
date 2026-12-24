@@ -230,6 +230,11 @@ self.onmessage = async ({
       'anisotropyStrength'
     );
     const originalPreview = {
+      // 复用材质线程已解码的原始高度，避免渲染线程在转动时重复解压 16 位 PNG。
+      decodedHeight:
+        defaultPreview && original.precisionHeight
+          ? new Blob([original.precisionHeight as Float32Array<ArrayBuffer>])
+          : undefined,
       maps: previewMapsWithPackedOcclusion(preset.asset, original.maps),
       dimensions: { width: actualSize, height: actualHeight },
       pixelDimensions: original.channelDimensions,

@@ -11,6 +11,7 @@ import type {
 } from './source-material-maps';
 
 export interface OriginalPreviewMaps {
+  decodedHeight?: Blob;
   maps: MaterialMapPreview[];
   pixels: Partial<TextureResult['pixels']>;
   colorAlpha: boolean;

@@ -103,6 +103,7 @@ export async function downloadPreviewAsset<T>(
     const { pathname } = new URL(url);
     if (
       pathname.startsWith('/api/texture-assets/') ||
+      pathname.startsWith('/textures/oak-bf974d78/') ||
       pathname === '/environments/studio-4k.hdr'
     ) {
       const direct = (await previewLinks(location.origin))[pathname];

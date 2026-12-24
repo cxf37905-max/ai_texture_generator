@@ -20,13 +20,16 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it('仅签发默认五张原图、木箱和灯光的固定下载地址', async () => {
+it('仅签发默认两组五张原图、木箱和灯光的固定下载地址', async () => {
   const links: Record<string, string> = await (await GET()).json();
   const manifest = defaultMaterialManifest(origin, true);
+  const first = defaultMaterialManifest(origin, true, 1024);
+  if (first.kind !== 'images') throw new Error('Missing preview files.');
   if (manifest.kind !== 'images') throw new Error('Missing default files.');
   expect(Object.keys(links).sort()).toEqual(
     [
       ...manifest.files!.map(({ url }) => new URL(url).pathname),
+      ...first.files!.map(({ url }) => new URL(url).pathname),
       `/api/texture-assets/${models['storage-chest'].current.file}`,
       '/api/texture-assets/showcase/v1-storage-chest.glb',
       hdr,
@@ -39,7 +42,9 @@ it('仅签发默认五张原图、木箱和灯光的固定下载地址', async (
         ? 'environments/studio-4k-0e668c7a13101343.hdr.br'
         : path.endsWith('storage-chest-current-96f2c6281cea61d1.bin')
           ? 'prepared/v2/storage-chest-current-96f2c6281cea61d1.bin.br'
-          : path.slice('/api/texture-assets/'.length);
+          : path.startsWith('/textures/oak-bf974d78/')
+            ? path.replace('/textures/oak-bf974d78/', 'default-oak/bf974d78/')
+            : path.slice('/api/texture-assets/'.length);
     expect(url.pathname).toBe(`/bucket/materials/${key}`);
     expect(url.searchParams.has('X-Amz-Signature')).toBe(true);
     expect(address).not.toContain('test-only-secret');

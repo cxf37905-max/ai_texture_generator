@@ -26,6 +26,13 @@ function previewFiles() {
     path: '/environments/studio-4k.hdr',
     key: 'materials/environments/studio-4k-0e668c7a13101343.hdr.br',
   });
+  for (const { name } of defaultMaterialFiles(true)) {
+    const file = name.replace('_2K-', '_1K-');
+    files.push({
+      path: `/textures/oak-bf974d78/${file}`,
+      key: `materials/default-oak/bf974d78/${file}`,
+    });
+  }
   return files;
 }
 

@@ -1,6 +1,6 @@
 import { Analytics } from '@/analytics/analytics';
 import { fontInter, fontNotoSansMono, fontNotoSerif } from '@/assets/fonts';
-import { GeistPixelSquare } from 'geist/font/pixel';
+import { GeistPixelSquare } from '@/assets/fonts';
 import AffonsoScript from '@/components/affiliate/affonso';
 import PromotekitScript from '@/components/affiliate/promotekit';
 import { RouteTransitions } from '@/components/layout/route-transitions';
