@@ -29,7 +29,7 @@ interface PendingTexture {
   resolve: (result: TextureWorkerResult) => void;
   reject: (error: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
-  progress: () => void;
+  progress: (percent: number | null) => void;
 }
 
 const cachedPreviewKeys: string[] = [];
@@ -56,6 +56,11 @@ export function useTextureWorker(
   const requests = useRef(new Map<number, PendingTexture>());
   const { cache } = useSWRConfig();
   const [ready, setReady] = useState(false);
+  const [transfer, setTransfer] = useState<{
+    material: MaterialSettings['material'];
+    percent: number | null;
+  } | null>(null);
+  const latestPreview = useRef(0);
   const [debouncedSettings, setDebouncedSettings] = useState(settings);
 
   useEffect(() => {
@@ -90,8 +95,8 @@ export function useTextureWorker(
       }: MessageEvent<TextureWorkerResponse>) => {
         const pending = requests.current.get(message.id);
         if (!pending) return;
-        if ('downloaded' in message) {
-          pending.progress();
+        if ('percent' in message) {
+          pending.progress(message.percent);
           return;
         }
         clearTimeout(pending.timeout);
@@ -116,6 +121,10 @@ export function useTextureWorker(
     const worker = owner.current;
     return new Promise<TextureWorkerResult>((resolve, reject) => {
       const id = ++sequence.current;
+      if (request.type === 'preview') {
+        latestPreview.current = id;
+        setTransfer(null);
+      }
       const expire = () => {
         requests.current.delete(id);
         reject(
@@ -127,9 +136,17 @@ export function useTextureWorker(
         resolve,
         reject,
         timeout: setTimeout(expire, 120000),
-        progress() {
+        progress(percent) {
           clearTimeout(pending.timeout);
           pending.timeout = setTimeout(expire, 120000);
+          if (request.type === 'preview' && latestPreview.current === id) {
+            const material = request.settings.material;
+            setTransfer((previous) =>
+              previous?.percent === percent && previous.material === material
+                ? previous
+                : { material, percent }
+            );
+          }
         },
       };
       requests.current.set(id, pending);
@@ -306,6 +323,8 @@ export function useTextureWorker(
 
   return {
     result,
+    downloadPercent:
+      transfer?.material === settings.material ? transfer.percent : null,
     thumbnailStrip: result?.thumbnailStrip ?? thumbnails,
     busy:
       enabled &&

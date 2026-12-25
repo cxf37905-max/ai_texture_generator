@@ -25,6 +25,7 @@ interface ViewerProps {
   result: TexturePreview | null;
   settings: MaterialSettings;
   loading: boolean;
+  downloadPercent: number | null;
   onStatusChange: (status: 'loading' | 'ready' | 'failed') => void;
   shape: ModelShape;
   active: boolean;
@@ -226,6 +227,7 @@ export default function MaterialViewer({
   result,
   settings,
   loading,
+  downloadPercent,
   onStatusChange,
   shape,
   active,
@@ -480,7 +482,13 @@ export default function MaterialViewer({
         <output className="viewer-loading">
           <span className="loading-orb" />
           <span>
-            {loading ? 'Loading textures…' : 'Loading model and lighting…'}
+            {!loading
+              ? 'Loading model and lighting…'
+              : downloadPercent === null
+                ? 'Loading textures…'
+                : downloadPercent === 100
+                  ? 'Textures downloaded 100% · Preparing preview…'
+                  : `Loading textures… ${downloadPercent}%`}
           </span>
         </output>
       ) : null}

@@ -9,6 +9,11 @@ import {
 import { readHeightPng } from './read-height-png';
 import { downloadPreviewAsset } from './preview-download';
 import { publicTextureImage } from './public-texture-url';
+import {
+  materialProgress,
+  type FileProgress,
+  type MaterialProgress,
+} from './material-progress';
 import { renameCgbookcaseNormalMap } from './cgbookcase-material-manifest';
 import { textureChannels, type TextureSurfacePixels } from './material-presets';
 import type { TextureSourceManifest } from './texture-source-manifest';
@@ -37,12 +42,13 @@ async function fetchMaterialFile(url: string) {
 // 大图在慢速网络上可能持续传输几分钟，只有传输停滞才中断。
 async function downloadMaterialFile(
   url: string,
-  onChunk?: (bytes: number) => void,
+  progress: FileProgress,
   direct = false
 ) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   let timer = setTimeout(abort, direct ? 8000 : 45000);
+  if (!url.startsWith('blob:')) progress(0, 0);
   try {
     const response = await fetch(url, {
       signal: controller.signal,
@@ -54,17 +60,27 @@ async function downloadMaterialFile(
     });
     if (!response.ok || !response.body)
       throw new Error(`Material file request failed (${response.status}).`);
+    let loaded = 0;
+    const total = Number(
+      response.headers.get('x-texture-bytes') ??
+        response.headers.get('content-length')
+    );
+    const local = url.startsWith('blob:');
+    if (!local) progress(0, total);
     const stream = response.body.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, output) {
           clearTimeout(timer);
           timer = setTimeout(abort, 45000);
-          onChunk?.(chunk.byteLength);
+          loaded += chunk.byteLength;
+          if (!local) progress(loaded, total);
           output.enqueue(chunk);
         },
       })
     );
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    progress(bytes.length, bytes.length, true);
+    return bytes;
   } finally {
     clearTimeout(timer);
   }
@@ -73,8 +89,9 @@ async function downloadMaterialFile(
 async function readSourceFiles(
   files: SourceMaterialFile[],
   concurrency: number,
-  onChunk?: (bytes: number) => void
+  report?: MaterialProgress
 ) {
+  const progress = materialProgress(files.length, report);
   const images = new Array<{ name: string; bytes: Uint8Array }>(files.length);
   let next = 0;
   await Promise.all(
@@ -90,11 +107,13 @@ async function readSourceFiles(
         images[index] = {
           name: file.name,
           bytes: direct
-            ? await downloadMaterialFile(direct, onChunk, true).catch(() =>
-                downloadMaterialFile(url, onChunk)
+            ? await downloadMaterialFile(direct, progress[index], true).catch(
+                () => downloadMaterialFile(url, progress[index])
               )
-            : await downloadPreviewAsset(url, (address) =>
-                downloadMaterialFile(address, onChunk)
+            : await downloadPreviewAsset(
+                url,
+                (address) => downloadMaterialFile(address, progress[index]),
+                progress[index]
               ),
         };
       }
@@ -166,7 +185,7 @@ export async function readSourceMaterial(
   root: string,
   preview = false,
   providedManifest?: TextureSourceManifest,
-  onChunk?: (bytes: number) => void
+  report?: MaterialProgress
 ): Promise<SourceMaterial> {
   // 预览不下载备用法线和参考图。
   const defaultMaterial = isDefaultMaterialSource(asset, size, preview);
@@ -267,13 +286,14 @@ export async function readSourceMaterial(
     });
   }
   if (manifest.kind === 'archive') {
+    const [progress] = materialProgress(1, report);
     const archive = manifest.directUrl?.startsWith(
       'https://acg-download.struffelproductions.com/file/ambientCG-Web/download/'
     )
-      ? await downloadMaterialFile(manifest.directUrl, onChunk, true).catch(
-          () => downloadMaterialFile(manifest.url, onChunk)
+      ? await downloadMaterialFile(manifest.directUrl, progress, true).catch(
+          () => downloadMaterialFile(manifest.url, progress)
         )
-      : await downloadMaterialFile(manifest.url, onChunk);
+      : await downloadMaterialFile(manifest.url, progress);
     const extracted = unzipSync(archive, {
       filter: ({ name }) =>
         !name.startsWith('__MACOSX/') &&
@@ -298,7 +318,7 @@ export async function readSourceMaterial(
   } else {
     if (!manifest.files?.length)
       throw new Error(`Material ${asset} has no complete source-file list.`);
-    sourceImages.push(...(await readSourceFiles(manifest.files, 5, onChunk)));
+    sourceImages.push(...(await readSourceFiles(manifest.files, 5, report)));
   }
   for (const source of sourceImages) {
     const filename = safeImageName(source.name);

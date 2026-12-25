@@ -158,7 +158,7 @@ describe('浏览器按需取图', () => {
   });
   it('直接传输上游文件流，不读取整个素材包到服务器内存', async () => {
     const upstream = new Response('素材包', {
-      headers: { 'Content-Type': 'application/zip' },
+      headers: { 'Content-Type': 'application/zip', 'Content-Length': '9' },
     });
     const readAll = vi.spyOn(upstream, 'arrayBuffer');
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(upstream));
@@ -167,6 +167,7 @@ describe('浏览器按需取图', () => {
       ['archive', 'WoodFloor051']
     );
     expect(response.body).toBe(upstream.body);
+    expect(response.headers.get('x-texture-bytes')).toBe('9');
     expect(await response.text()).toBe('素材包');
     expect(readAll).not.toHaveBeenCalled();
   });

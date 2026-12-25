@@ -10,7 +10,8 @@ import { publicTextureImage } from './public-texture-url';
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-  'Access-Control-Expose-Headers': 'Content-Type, Content-Length',
+  'Access-Control-Expose-Headers':
+    'Content-Type, Content-Length, X-Texture-Bytes',
 };
 const publicCache = 'public, max-age=3600, s-maxage=3600';
 // Only expose public ambientCG archives. Keep the proxy URL for other
@@ -172,11 +173,16 @@ export async function serveTextureRequest(request: Request, path: string[]) {
         { status: 502, headers: corsHeaders }
       );
     }
-    // 直接转发文件流，不在服务器内存里保存或解压素材包。
+    // Streaming platforms may drop Content-Length. Keep the original byte count
+    // separately, except when fetch decodes a compressed response.
+    const length =
+      !upstream.headers.has('content-encoding') &&
+      upstream.headers.get('content-length');
     return new Response(request.method === 'HEAD' ? null : upstream.body, {
       headers: {
         ...corsHeaders,
         'Content-Type': contentType,
+        ...(length && { 'X-Texture-Bytes': length }),
         'Cache-Control': publicCache,
         'X-Content-Type-Options': 'nosniff',
       },

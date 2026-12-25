@@ -190,6 +190,7 @@ export default function TextureStudio({
   const {
     result,
     thumbnailStrip,
+    downloadPercent,
     busy,
     error,
     createMap,
@@ -481,6 +482,7 @@ export default function TextureStudio({
                   </output>
                 ) : error ? null : (
                   <MaterialViewer
+                    downloadPercent={downloadPercent}
                     result={result}
                     settings={settings}
                     onStatusChange={setViewerStatus}

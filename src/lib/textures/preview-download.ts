@@ -1,3 +1,4 @@
+import type { FileProgress } from './material-progress';
 type PreviewLinks = Record<string, string>;
 
 declare global {
@@ -6,6 +7,10 @@ declare global {
     __textureWarm?: {
       links: Promise<PreviewLinks>;
       files: Map<string, Promise<Blob | null>>;
+      progress?: Map<
+        string,
+        { loaded: number; total: number; notify?: FileProgress }
+      >;
     };
   }
 }
@@ -69,6 +74,13 @@ export function startPreviewDownloads(urls: string[], signal: AbortSignal) {
     const { origin, pathname } = new URL(url);
     if (origin !== location.origin) continue;
     const { port1, port2 } = new MessageChannel();
+    let last = -Infinity;
+    const notify = (loaded: number, total: number) => {
+      const now = performance.now();
+      if (now - last < 120 && loaded !== total) return;
+      last = now;
+      port1.postMessage({ loaded, total });
+    };
     ports[url] = port2;
     void previewLinks(origin)
       .then(async (links) => {
@@ -79,11 +91,33 @@ export function startPreviewDownloads(urls: string[], signal: AbortSignal) {
         const warmed = files?.get(pathname);
         if (warmed) {
           files?.delete(pathname);
+          const state =
+            globalThis.window?.__textureWarm?.progress?.get(pathname);
+          if (state) {
+            state.notify = notify;
+            notify(state.loaded, state.total);
+          }
           const blob = await warmed;
+          globalThis.window?.__textureWarm?.progress?.delete(pathname);
           if (blob) return blob;
         }
         const response = await fetch(address, { signal, priority: 'low' });
-        return response.ok ? response.blob() : null;
+        if (!response.ok) return null;
+        if (!pathname.startsWith('/textures/oak-') || !response.body)
+          return response.blob();
+        let loaded = 0;
+        const total = Number(response.headers.get('content-length'));
+        return new Response(
+          response.body.pipeThrough(
+            new TransformStream<Uint8Array, Uint8Array>({
+              transform(chunk, output) {
+                loaded += chunk.byteLength;
+                notify(loaded, total);
+                output.enqueue(chunk);
+              },
+            })
+          )
+        ).blob();
       })
       .catch(() => null)
       .then((blob) => {
@@ -102,13 +136,17 @@ export function acceptPreviewDownloads(ports: Record<string, MessagePort>) {
 // 保留原来的站内地址作为后备。用户自己的贴图不走公共下载链接。
 export async function downloadPreviewAsset<T>(
   url: string,
-  load: (address: string) => Promise<T>
+  load: (address: string) => Promise<T>,
+  progress?: FileProgress
 ): Promise<T> {
   const port = downloads[url];
   if (port) {
     delete downloads[url];
     const blob = await new Promise<Blob | null>((resolve) => {
-      port.onmessage = (event) => resolve(event.data);
+      port.onmessage = ({ data }) => {
+        if (data && 'loaded' in data) progress?.(data.loaded, data.total);
+        else resolve(data);
+      };
       port.onmessageerror = () => resolve(null);
     });
     port.close();

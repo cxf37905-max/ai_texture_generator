@@ -48,6 +48,6 @@ export type TextureWorkerResult =
   | Blob;
 
 export type TextureWorkerResponse =
-  | { id: number; downloaded: number }
+  | { id: number; percent: number | null }
   | { id: number; result: TextureWorkerResult }
   | { id: number; error: string };

@@ -17,7 +17,8 @@ const warmPreview = `(() => {
     const files = new Map();
     const links = fetch('/api/texture-preview-links', {signal: AbortSignal.timeout(4000)})
       .then(r => r.ok ? r.json() : {}).catch(() => ({}));
-    window.__textureWarm = {links, files};
+    const progress = new Map();
+    window.__textureWarm = {links, files, progress};
     setTimeout(() => { delete window.__textureWarm; }, 60000);
     const painted = new Promise(resolve => {
       if (performance.getEntriesByName('first-contentful-paint').length ||
@@ -34,8 +35,21 @@ const warmPreview = `(() => {
       for (const [path, url] of Object.entries(urls)) {
         if (!path.startsWith('/textures/oak-') && !path.endsWith('.hdr') &&
             !path.endsWith('.bin') && !path.endsWith('/v1-storage-chest.glb')) continue;
+        const state = {loaded: 0, total: 0};
+        if (path.startsWith('/textures/oak-')) progress.set(path, state);
         files.set(path, fetch(url, {priority: 'low', signal: AbortSignal.timeout(90000)})
-          .then(r => r.ok ? r.blob() : null).catch(() => null));
+          .then(r => {
+            if (!r.ok) return null;
+            if (!path.startsWith('/textures/oak-') || !r.body) return r.blob();
+            state.total = Number(r.headers.get('content-length'));
+            return new Response(r.body.pipeThrough(new TransformStream({
+              transform(chunk, output) {
+                state.loaded += chunk.byteLength;
+                state.notify?.(state.loaded, state.total);
+                output.enqueue(chunk);
+              }
+            }))).blob();
+          }).catch(() => null));
       }
     });
   });

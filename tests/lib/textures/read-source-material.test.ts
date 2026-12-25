@@ -51,7 +51,8 @@ it('贴图持续下载超过两分钟不会中断，停滞后才取消请求', a
             controller.error(new Error('下载停滞'))
           );
         },
-      })
+      }),
+      { headers: { 'X-Texture-Bytes': '100' } }
     );
   });
   const progress = vi.fn();
@@ -74,8 +75,15 @@ it('贴图持续下载超过两分钟不会中断，停滞后才取消请求', a
     stream.enqueue(new Uint8Array(16));
   }
   await vi.advanceTimersByTimeAsync(44000);
-  expect(progress).toHaveBeenCalledTimes(5);
-  expect(progress).toHaveBeenLastCalledWith(16);
+  expect(progress.mock.calls.map(([percent]) => percent)).toEqual([
+    null,
+    0,
+    16,
+    32,
+    48,
+    64,
+    80,
+  ]);
   await vi.advanceTimersByTimeAsync(1000);
   await stopped;
 });

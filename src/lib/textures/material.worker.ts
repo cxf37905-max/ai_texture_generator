@@ -121,14 +121,16 @@ self.onmessage = async ({
       request.type === 'preview' &&
       isDefaultMaterialSource(preset.asset, size, true);
     const key = `${preset.id}:${size}${defaultPreview ? ':preview' : ''}`;
-    let downloaded = 0;
-    let lastUpdate = 0;
-    function reportDownload(bytes: number) {
-      downloaded += bytes;
+    let lastUpdate = -Infinity;
+    let lastPercent: number | null = null;
+    function reportDownload(percent: number | null) {
       const now = performance.now();
-      if (now - lastUpdate < 500) return;
+      // Keep stalled-request detection active even without a known total.
+      if (now - lastUpdate < 120 && percent !== 100 && percent !== null) return;
+      if (percent === lastPercent && now - lastUpdate < 1000) return;
       lastUpdate = now;
-      self.postMessage({ id, downloaded } satisfies TextureWorkerResponse);
+      lastPercent = percent;
+      self.postMessage({ id, percent } satisfies TextureWorkerResponse);
     }
     const source: Promise<SourceMaterial> =
       previewSource?.key === key
