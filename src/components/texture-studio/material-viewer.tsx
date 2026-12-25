@@ -109,8 +109,10 @@ function getPreviewRenderer(
   const urls = [];
   if (environmentUrl === `${location.origin}/environments/studio-4k.hdr`)
     urls.push(environmentUrl);
-  if (shape === 'table' && subdivide)
+  if (shape === 'table' && subdivide) {
     urls.push(new URL(models['storage-chest'].current.file, assetRoot).href);
+    urls.push(new URL('showcase/v1-storage-chest.glb', assetRoot).href);
+  }
   const downloads = startPreviewDownloads(urls, controller.signal);
   worker.postMessage(
     {

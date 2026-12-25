@@ -15,6 +15,32 @@ vi.mock('@/lib/textures/texture-r2-storage', () => ({
 const origin = 'https://site.invalid';
 const hdr = '/environments/studio-4k.hdr';
 
+it('接收首屏提前取得的文件，释放引用且不重复下载', async () => {
+  const {
+    startPreviewDownloads,
+    acceptPreviewDownloads,
+    downloadPreviewAsset,
+  } = await import('@/lib/textures/preview-download');
+  const files = new Map([[hdr, Promise.resolve(new Blob(['original']))]]);
+  const links = Promise.resolve({ [hdr]: 'https://storage.invalid/light.br' });
+  vi.stubGlobal('window', { __textureWarm: { files, links } });
+  vi.stubGlobal('location', new URL(origin));
+  const read = globalThis.fetch;
+  const request = vi.fn();
+  vi.stubGlobal('fetch', request);
+  const url = origin + hdr;
+  acceptPreviewDownloads(
+    startPreviewDownloads([url], new AbortController().signal)
+  );
+  expect(
+    await downloadPreviewAsset(url, async (address) =>
+      (await read(address)).text()
+    )
+  ).toBe('original');
+  expect(request).not.toHaveBeenCalled();
+  expect(files.size).toBe(0);
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetModules();

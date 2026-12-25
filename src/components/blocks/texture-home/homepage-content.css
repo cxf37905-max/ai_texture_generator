@@ -787,8 +787,20 @@
   margin-right: 4px;
 }
 .th-pricing-anchor {
-  display: block;
-  scroll-margin-top: 80px;
+  /* 72px sticky header and 24px above the billing interval switch. */
+  scroll-margin-top: 96px;
+}
+@media (max-height: 720px) {
+  .th-pricing-anchor {
+    scroll-margin-top: 84px;
+  }
+  .th-pricing .th-pricing-plans {
+    gap: 14px;
+  }
+  .th-pricing .th-pricing-plans [data-slot="card"] {
+    padding-top: 16px;
+    gap: 12px;
+  }
 }
 .th-pricing-plans {
   gap: 24px;

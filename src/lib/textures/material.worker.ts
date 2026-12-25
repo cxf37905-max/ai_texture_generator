@@ -20,6 +20,7 @@ import { renderTextureThumbnailStrip } from './texture-thumbnail-strip';
 import { registerExternalMaterial } from './external-materials';
 
 import { readSourceMaterial } from './read-source-material';
+import { acceptPreviewDownloads } from './preview-download';
 import { isDefaultMaterialSource } from './default-material-source';
 import { hasMaterialAdjustments } from './export-textures';
 import { materialImageExportSettings } from './material-image-export-settings';
@@ -90,8 +91,12 @@ function adjustSourcePixels(
 
 self.onmessage = async ({
   data: request,
-}: MessageEvent<TextureWorkerRequest & { id: number }>) => {
+}: MessageEvent<
+  TextureWorkerRequest & { id: number; downloads?: Record<string, MessagePort> }
+>) => {
   const { id } = request;
+  if (request.downloads && Object.keys(request.downloads).length)
+    acceptPreviewDownloads(request.downloads);
   try {
     if (request.type === 'thumbnails') {
       // 直接使用 3D 已下载的原图，不再取图，也不影响导出使用的原始文件。

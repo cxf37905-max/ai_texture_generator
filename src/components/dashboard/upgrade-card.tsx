@@ -57,8 +57,8 @@ export function UpgradeCard({ userId }: UpgradeCardProps) {
         <CardDescription>{t('description')}</CardDescription>
       </CardHeader>
       <CardContent>
-        <Button className="w-full shadow-none" size="sm">
-          <LocaleLink href={Routes.SettingsBilling}>{t('button')}</LocaleLink>
+        <Button asChild className="w-full shadow-none" size="sm">
+          <LocaleLink href={Routes.Pricing}>{t('button')}</LocaleLink>
         </Button>
       </CardContent>
     </Card>

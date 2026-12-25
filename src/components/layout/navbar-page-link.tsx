@@ -29,6 +29,10 @@ export function NavbarPageLink({
           )
             return;
           event.preventDefault();
+          if (window.location.hash) {
+            const { pathname, search } = window.location;
+            window.history.replaceState(null, '', pathname + search);
+          }
           const reduceMotion = window.matchMedia(
             '(prefers-reduced-motion: reduce)'
           ).matches;

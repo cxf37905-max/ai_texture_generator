@@ -1,22 +1,38 @@
 type PreviewLinks = Record<string, string>;
 
+declare global {
+  interface Window {
+    __textureStarted?: boolean;
+    __textureWarm?: {
+      links: Promise<PreviewLinks>;
+      files: Map<string, Promise<Blob | null>>;
+    };
+  }
+}
+
 let pending: Promise<PreviewLinks> | undefined;
 let refreshAt = 0;
 
 export function previewLinks(origin: string) {
   if (!pending || Date.now() >= refreshAt) {
     refreshAt = Date.now() + 3600000;
-    pending = fetch(new URL('/api/texture-preview-links', origin), {
-      signal: AbortSignal.timeout(4000),
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Unable to get preview links.');
-        return (await response.json()) as PreviewLinks;
+    // Also bundled into workers, where there is no Window.
+    const host = globalThis.window;
+    if (host) host.__textureStarted = true;
+    const early = host?.__textureWarm;
+    pending =
+      early?.links ??
+      fetch(new URL('/api/texture-preview-links', origin), {
+        signal: AbortSignal.timeout(4000),
       })
-      .catch(() => {
-        refreshAt = Date.now() + 30000;
-        return {};
-      });
+        .then(async (response) => {
+          if (!response.ok) throw new Error('Unable to get preview links.');
+          return (await response.json()) as PreviewLinks;
+        })
+        .catch(() => {
+          refreshAt = Date.now() + 30000;
+          return {};
+        });
   }
   return pending;
 }
@@ -59,6 +75,13 @@ export function startPreviewDownloads(urls: string[], signal: AbortSignal) {
         const address = links[pathname];
         if (!address) return null;
         await firstContent;
+        const files = globalThis.window?.__textureWarm?.files;
+        const warmed = files?.get(pathname);
+        if (warmed) {
+          files?.delete(pathname);
+          const blob = await warmed;
+          if (blob) return blob;
+        }
         const response = await fetch(address, { signal, priority: 'low' });
         return response.ok ? response.blob() : null;
       })

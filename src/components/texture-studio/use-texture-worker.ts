@@ -13,6 +13,8 @@ import type {
   TextureWorkerResult,
 } from '@/lib/textures/material-worker-messages';
 import { textureSourceRoot } from '@/lib/textures/texture-asset-path';
+import { defaultMaterialManifest } from '@/lib/textures/default-material-source';
+import { startPreviewDownloads } from '@/lib/textures/preview-download';
 import { getExternalMaterial } from '@/lib/textures/external-materials';
 import { materialMapSettings } from '@/lib/textures/material-map-settings';
 import {
@@ -49,6 +51,7 @@ export function useTextureWorker(
   frameReady = false
 ) {
   const previewWorker = useRef<Worker | null>(null);
+  const initialDownloads = useRef<AbortController | null>(null);
   const sequence = useRef(0);
   const requests = useRef(new Map<number, PendingTexture>());
   const { cache } = useSWRConfig();
@@ -62,6 +65,7 @@ export function useTextureWorker(
     return () => {
       previewWorker.current?.terminate();
       previewWorker.current = null;
+      initialDownloads.current?.abort();
       for (const pending of requests.current.values()) {
         clearTimeout(pending.timeout);
         pending.reject(new Error('Material request cancelled.'));
@@ -136,14 +140,35 @@ export function useTextureWorker(
         },
       };
       requests.current.set(id, pending);
-      worker.postMessage({
-        ...request,
-        externalPreset:
-          request.type === 'thumbnails'
-            ? undefined
-            : getExternalMaterial(request.settings.material),
-        id,
-      });
+      let downloads: Record<string, MessagePort> = {};
+      if (
+        request.type === 'preview' &&
+        request.size === 1024 &&
+        request.settings.material === 'wood'
+      ) {
+        const manifest = defaultMaterialManifest(location.origin, true, 1024);
+        if (manifest.kind === 'images' && manifest.files) {
+          initialDownloads.current?.abort();
+          const controller = new AbortController();
+          initialDownloads.current = controller;
+          downloads = startPreviewDownloads(
+            manifest.files.map((file) => file.url),
+            controller.signal
+          );
+        }
+      }
+      worker.postMessage(
+        {
+          ...request,
+          downloads,
+          externalPreset:
+            request.type === 'thumbnails'
+              ? undefined
+              : getExternalMaterial(request.settings.material),
+          id,
+        },
+        Object.values(downloads)
+      );
     });
   }, []);
 

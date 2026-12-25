@@ -5,7 +5,7 @@ import { PaymentReturnSync } from '@/components/payment/payment-return-sync';
 import { constructMetadata } from '@/lib/metadata';
 import type { Metadata } from 'next';
 import type { Locale } from 'next-intl';
-import { getTranslations } from 'next-intl/server';
+import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { Suspense } from 'react';
 
 export async function generateMetadata({
@@ -23,7 +23,15 @@ export async function generateMetadata({
   });
 }
 
-export default function HomePage() {
+// Keep the public page static. Session and payment state load on the client.
+export const dynamic = 'error';
+
+export default async function HomePage({
+  params,
+}: {
+  params: Promise<{ locale: Locale }>;
+}) {
+  setRequestLocale((await params).locale);
   return (
     <>
       <Suspense fallback={null}>

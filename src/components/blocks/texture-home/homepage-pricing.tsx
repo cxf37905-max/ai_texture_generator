@@ -10,9 +10,7 @@ export function HomepagePricing() {
         <div>
           <h2 id="texture-pricing-title">
             Start free.{' '}
-            <span id="pricing" className="th-pricing-anchor th-heading-accent">
-              Create more with credits.
-            </span>
+            <span className="th-heading-accent">Create more with credits.</span>
           </h2>
         </div>
         <p>
@@ -20,7 +18,9 @@ export function HomepagePricing() {
           a monthly or yearly plan to generate textures from text or images.
         </p>
       </div>
-      <PricingTable className="th-pricing-plans" />
+      <div id="pricing" className="th-pricing-anchor">
+        <PricingTable className="th-pricing-plans" />
+      </div>
     </section>
   );
 }
