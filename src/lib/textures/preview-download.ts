@@ -3,6 +3,7 @@ type PreviewLinks = Record<string, string>;
 
 declare global {
   interface Window {
+    __textureSelection?: { clicked: boolean; controller: AbortController };
     __textureStarted?: boolean;
     __textureWarm?: {
       links: Promise<PreviewLinks>;

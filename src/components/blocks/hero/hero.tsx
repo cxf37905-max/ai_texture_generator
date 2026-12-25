@@ -5,8 +5,11 @@ import { textureHomepage } from '@/components/blocks/texture-home/homepage-copy'
 // Only warm a visible desktop preview. Hand the actual files to the workers
 // even if the browser has no HTTP cache. No user input is interpolated here.
 const warmPreview = `(() => {
-  const button = document.querySelector('#generator .material-choice .studio-generate');
-  if (button) button.onclick = () => { button.earlySelectionClick = true; };
+  // Capture before React installs its delegated click handler during hydration.
+  const early = window.__textureSelection = {clicked: false, controller: new AbortController()};
+  window.addEventListener('click', event => {
+    if (event.target.closest?.('#generator .material-choice .studio-generate')) early.clicked = true;
+  }, {capture: true, signal: early.controller.signal});
   const stage = document.querySelector('#generator .preview-stage');
   if (!stage || !window.IntersectionObserver || !AbortSignal.timeout ||
       (location.hash && location.hash !== '#generator') ||

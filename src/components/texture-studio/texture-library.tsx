@@ -113,13 +113,10 @@ export function TextureLibrary({
   const methodGroupId = useId();
   const [missingSelection, setMissingSelection] = useState(false);
   useEffect(() => {
-    const button = document.querySelector<
-      HTMLButtonElement & { earlySelectionClick?: boolean }
-    >('#generator .material-choice .studio-generate');
-    if (button?.earlySelectionClick) {
-      delete button.earlySelectionClick;
-      setMissingSelection(true);
-    }
+    const early = window.__textureSelection;
+    early?.controller.abort();
+    delete window.__textureSelection;
+    if (early?.clicked) setMissingSelection(true);
   }, []);
   const { data: catalog, error: catalogError } = useSWR<{
     materials: LibraryMaterial[];
