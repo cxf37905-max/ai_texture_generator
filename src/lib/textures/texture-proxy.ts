@@ -11,6 +11,36 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
   'Access-Control-Expose-Headers': 'Content-Type, Content-Length',
 };
+// Only expose public ambientCG archives. Keep the proxy URL for other
+// providers and for browsers that cannot reach the download host.
+async function ambientDownload(url: string) {
+  if (!url.startsWith('https://ambientcg.com/get?file=')) return;
+  try {
+    const response = await fetch(url, {
+      method: 'HEAD',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(3000),
+    });
+    const location = response.headers.get('location');
+    if (!location || response.status < 300 || response.status >= 400) return;
+    const target = new URL(location);
+    const filename = new URL(url).searchParams.get('file');
+    if (
+      target.origin === 'https://acg-download.struffelproductions.com' &&
+      !target.username &&
+      !target.password &&
+      !target.search &&
+      !target.hash &&
+      target.pathname.startsWith('/file/ambientCG-Web/download/') &&
+      filename?.endsWith('.zip') &&
+      target.pathname.endsWith('/' + filename)
+    )
+      return target.href;
+  } catch {
+    // The existing download route still works if the redirect is unavailable.
+  }
+}
+
 export async function serveTextureRequest(request: Request, path: string[]) {
   if (request.method === 'OPTIONS')
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -46,6 +76,11 @@ export async function serveTextureRequest(request: Request, path: string[]) {
         manifest.kind === 'archive'
           ? {
               ...manifest,
+              directUrl:
+                new URL(request.url).searchParams.get('format') ===
+                'author-defaults-v3'
+                  ? await ambientDownload(manifest.url)
+                  : undefined,
               url: address('archive'),
               ...(manifest.settingsFile && {
                 settingsFile: {

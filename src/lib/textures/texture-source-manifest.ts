@@ -44,6 +44,7 @@ export type TextureSourceManifest = {
   | {
       kind: 'archive';
       url: string;
+      directUrl?: string;
       pathPrefix?: string;
       fetchHeaders?: Record<string, string>;
     }

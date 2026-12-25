@@ -25,7 +25,6 @@ interface ViewerProps {
   result: TexturePreview | null;
   settings: MaterialSettings;
   loading: boolean;
-  downloaded: number;
   onStatusChange: (status: 'loading' | 'ready' | 'failed') => void;
   shape: ModelShape;
   active: boolean;
@@ -227,7 +226,6 @@ export default function MaterialViewer({
   result,
   settings,
   loading,
-  downloaded,
   onStatusChange,
   shape,
   active,
@@ -482,11 +480,7 @@ export default function MaterialViewer({
         <output className="viewer-loading">
           <span className="loading-orb" />
           <span>
-            {loading
-              ? downloaded >= 100_000
-                ? `Loading textures… ${(downloaded / 1_000_000).toFixed(1)} MB`
-                : 'Loading textures…'
-              : 'Loading model and lighting…'}
+            {loading ? 'Loading textures…' : 'Loading model and lighting…'}
           </span>
         </output>
       ) : null}

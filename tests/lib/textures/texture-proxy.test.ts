@@ -13,6 +13,42 @@ vi.mock('@/lib/textures/ambient-material-archive', () => ({
 }));
 
 describe('浏览器按需取图', () => {
+  it.each([
+    [
+      'https://acg-download.struffelproductions.com/file/ambientCG-Web/download/id/Chipboard001_2K-PNG.zip',
+      true,
+    ],
+    [
+      'https://other.invalid/file/ambientCG-Web/download/id/Chipboard001_2K-PNG.zip',
+      false,
+    ],
+    [
+      'https://acg-download.struffelproductions.com/file/ambientCG-Web/download/id/Chipboard001_1K-PNG.zip',
+      false,
+    ],
+    [null, false],
+  ] as const)('只允许同一份原版素材直连，保留本站备用地址 %s', async (location, allowed) => {
+    const fetchSource = vi.fn(async () => {
+      if (!location) throw new Error('offline');
+      return Response.redirect(location);
+    });
+    vi.stubGlobal('fetch', fetchSource);
+    const response = await serveTextureRequest(
+      new Request(
+        'https://textures.example.com/manifest/Chipboard001?size=2048&format=author-defaults-v3'
+      ),
+      ['manifest', 'Chipboard001']
+    );
+    const manifest = await response.json();
+    expect(manifest.directUrl).toBe(allowed ? location : undefined);
+    expect(manifest.url).toBe(
+      'https://textures.example.com/archive/Chipboard001?size=2048&format=original-v2'
+    );
+    expect(fetchSource).toHaveBeenCalledWith(
+      'https://ambientcg.com/get?file=Chipboard001_2K-PNG.zip',
+      expect.objectContaining({ method: 'HEAD', redirect: 'manual' })
+    );
+  });
   it('写实素材按预览和下载尺寸读取作者对应的素材包', async () => {
     expect(await textureSourceManifest('WoodFloor051', 1024)).toMatchObject({
       kind: 'archive',

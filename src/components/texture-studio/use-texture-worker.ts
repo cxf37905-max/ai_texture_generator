@@ -29,7 +29,7 @@ interface PendingTexture {
   resolve: (result: TextureWorkerResult) => void;
   reject: (error: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
-  progress: (bytes: number) => void;
+  progress: () => void;
 }
 
 const cachedPreviewKeys: string[] = [];
@@ -56,8 +56,6 @@ export function useTextureWorker(
   const requests = useRef(new Map<number, PendingTexture>());
   const { cache } = useSWRConfig();
   const [ready, setReady] = useState(false);
-  const [downloaded, setDownloaded] = useState(0);
-  const latestPreview = useRef(0);
   const [debouncedSettings, setDebouncedSettings] = useState(settings);
 
   useEffect(() => {
@@ -93,7 +91,7 @@ export function useTextureWorker(
         const pending = requests.current.get(message.id);
         if (!pending) return;
         if ('downloaded' in message) {
-          pending.progress(message.downloaded);
+          pending.progress();
           return;
         }
         clearTimeout(pending.timeout);
@@ -118,10 +116,6 @@ export function useTextureWorker(
     const worker = owner.current;
     return new Promise<TextureWorkerResult>((resolve, reject) => {
       const id = ++sequence.current;
-      if (request.type === 'preview') {
-        latestPreview.current = id;
-        setDownloaded(0);
-      }
       const expire = () => {
         requests.current.delete(id);
         reject(
@@ -133,10 +127,9 @@ export function useTextureWorker(
         resolve,
         reject,
         timeout: setTimeout(expire, 120000),
-        progress(bytes) {
+        progress() {
           clearTimeout(pending.timeout);
           pending.timeout = setTimeout(expire, 120000);
-          if (latestPreview.current === id) setDownloaded(bytes);
         },
       };
       requests.current.set(id, pending);
@@ -314,7 +307,6 @@ export function useTextureWorker(
   return {
     result,
     thumbnailStrip: result?.thumbnailStrip ?? thumbnails,
-    downloaded,
     busy:
       enabled &&
       (loading || (!blockingError && data?.material !== settings.material)),

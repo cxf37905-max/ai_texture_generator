@@ -191,7 +191,6 @@ export default function TextureStudio({
     result,
     thumbnailStrip,
     busy,
-    downloaded,
     error,
     createMap,
     cachedMap,
@@ -484,7 +483,6 @@ export default function TextureStudio({
                   <MaterialViewer
                     result={result}
                     settings={settings}
-                    downloaded={downloaded}
                     onStatusChange={setViewerStatus}
                     loading={
                       !result ||

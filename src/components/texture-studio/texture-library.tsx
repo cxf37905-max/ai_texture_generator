@@ -13,7 +13,7 @@ import {
   materialDisplayName,
   pickMaterialVariant,
 } from '@/lib/textures/material-list';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import useSWR from 'swr';
 import {
   availableMaterialPresets,
@@ -112,6 +112,15 @@ export function TextureLibrary({
 }) {
   const methodGroupId = useId();
   const [missingSelection, setMissingSelection] = useState(false);
+  useEffect(() => {
+    const button = document.querySelector<
+      HTMLButtonElement & { earlySelectionClick?: boolean }
+    >('#generator .material-choice .studio-generate');
+    if (button?.earlySelectionClick) {
+      delete button.earlySelectionClick;
+      setMissingSelection(true);
+    }
+  }, []);
   const { data: catalog, error: catalogError } = useSWR<{
     materials: LibraryMaterial[];
   }>(

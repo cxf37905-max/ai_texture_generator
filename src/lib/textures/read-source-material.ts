@@ -36,13 +36,21 @@ async function fetchMaterialFile(url: string) {
 // 大图在慢速网络上可能持续传输几分钟，只有传输停滞才中断。
 async function downloadMaterialFile(
   url: string,
-  onChunk?: (bytes: number) => void
+  onChunk?: (bytes: number) => void,
+  direct = false
 ) {
   const controller = new AbortController();
   const abort = () => controller.abort();
-  let timer = setTimeout(abort, 45000);
+  let timer = setTimeout(abort, direct ? 8000 : 45000);
   try {
-    const response = await fetch(url, { signal: controller.signal });
+    const response = await fetch(url, {
+      signal: controller.signal,
+      ...(direct && {
+        credentials: 'omit' as const,
+        referrerPolicy: 'no-referrer' as const,
+        redirect: 'error' as const,
+      }),
+    });
     if (!response.ok || !response.body)
       throw new Error(`Material file request failed (${response.status}).`);
     const stream = response.body.pipeThrough(
@@ -253,7 +261,13 @@ export async function readSourceMaterial(
     });
   }
   if (manifest.kind === 'archive') {
-    const archive = await downloadMaterialFile(manifest.url, onChunk);
+    const archive = manifest.directUrl?.startsWith(
+      'https://acg-download.struffelproductions.com/file/ambientCG-Web/download/'
+    )
+      ? await downloadMaterialFile(manifest.directUrl, onChunk, true).catch(
+          () => downloadMaterialFile(manifest.url, onChunk)
+        )
+      : await downloadMaterialFile(manifest.url, onChunk);
     const extracted = unzipSync(archive, {
       filter: ({ name }) =>
         !name.startsWith('__MACOSX/') &&
