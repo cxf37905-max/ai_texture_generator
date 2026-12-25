@@ -31,11 +31,40 @@ import {
   type Price,
 } from '../types';
 
+// GraphQL can return a JSON scalar as text, while the SDK also returns objects.
+// Decode once and still validate each field used for billing or attribution.
+function decodeMetadata(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  if (!value.trim()) return null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value; // The object schema rejects malformed metadata.
+  }
+}
+
+const orderMetadata = z.preprocess(
+  decodeMetadata,
+  z
+    .object({
+      userId: z.string().optional(),
+      paymentSyncId: z.string().optional(),
+    })
+    .nullish()
+);
+
 const waffoProductSchema = z.object({
   id: z.string().min(1),
   status: z.string(),
   billingPeriod: z.string().nullish(),
-  metadata: z.record(z.string(), z.string()).nullish(),
+  metadata: z.preprocess(
+    decodeMetadata,
+    z
+      .object({
+        trialDays: z.union([z.string(), z.number()]).nullish(),
+      })
+      .nullish()
+  ),
   prices: z.array(
     z.object({
       currency: z.string(),
@@ -48,7 +77,7 @@ const waffoOrderSchema = z.object({
   status: z.string(),
   testMode: z.boolean(),
   currency: z.string().length(3),
-  metadata: z.record(z.string(), z.string()).nullish(),
+  metadata: orderMetadata,
   orderMerchantExternalId: z.string().nullish(),
   onetimeProduct: z.object({ id: z.string() }).nullish(),
   subscriptionProduct: z.object({ id: z.string() }).nullish(),
@@ -95,7 +124,7 @@ const waffoEventSchema = z.object({
     orderId: z.string().min(1),
     currency: z.string().length(3),
     orderMerchantExternalId: z.string().optional(),
-    orderMetadata: z.record(z.string(), z.string()).optional(),
+    orderMetadata,
     chargedAmount: z.string().optional(),
     refundedAmount: z.string().optional(),
     originalChargedAmount: z.string().optional(),

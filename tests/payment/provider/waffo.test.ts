@@ -622,6 +622,33 @@ describe('Waffo 结账与工厂接口', () => {
       sessionId: 'SESSION_1',
     });
   });
+  it.each([
+    '{}',
+    '',
+    'null',
+    '{"trialDays":0}',
+    { trialDays: 0 },
+  ])('接受生产商品附加信息 %j，保持无试用', async (metadata) => {
+    fixtures.graphql.mockResolvedValueOnce({
+      data: {
+        subscriptionProducts: [
+          {
+            id: 'PROD_month',
+            status: 'active',
+            billingPeriod: 'monthly',
+            metadata,
+            prices: [{ currency: 'USD', priceInfo: { amount: '9.90' } }],
+          },
+        ],
+      },
+    });
+    await new WaffoProvider().createCheckout(params);
+    expect(fixtures.createSession).toHaveBeenCalledTimes(1);
+    expect(fixtures.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ withTrial: false }),
+      { idempotencyKey: 'sync-1' }
+    );
+  });
   it('拒绝 HTTP 回跳地址', async () => {
     await expect(
       new WaffoProvider().createCheckout({
@@ -870,6 +897,21 @@ describe('Waffo 支付与积分回调', () => {
       )
     ).rejects.toThrow('无效签名');
     expect(fixtures.db.transaction).not.toHaveBeenCalled();
+  });
+  it('解析字符串订单和通知，重复通知仅发一次积分', async () => {
+    seedPayment();
+    const order = remoteOrder();
+    order.metadata = JSON.stringify(order.metadata);
+    mockOrder(order);
+    const provider = new WaffoProvider();
+    const event = webhook('subscription.activated', {
+      orderMerchantExternalId: undefined,
+      orderMetadata: order.metadata,
+    });
+    await deliver(provider, event);
+    await deliver(provider, event);
+    expect(fixtures.state.payment[0].paid).toBe(true);
+    expect(fixtures.state.creditTransaction).toHaveLength(1);
   });
   it('平台订单用户不匹配不能给其他账号发权益', async () => {
     seedPayment();
