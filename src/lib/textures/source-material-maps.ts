@@ -8,6 +8,7 @@ export type TextureChannelDimensions = Partial<
 export interface SourceMaterialFile {
   name: string;
   url: string;
+  directUrl?: string;
 }
 
 export interface MaterialMapPreview {

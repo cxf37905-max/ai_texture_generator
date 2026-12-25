@@ -8,6 +8,7 @@ import {
 } from './default-material-source';
 import { readHeightPng } from './read-height-png';
 import { downloadPreviewAsset } from './preview-download';
+import { publicTextureImage } from './public-texture-url';
 import { renameCgbookcaseNormalMap } from './cgbookcase-material-manifest';
 import { textureChannels, type TextureSurfacePixels } from './material-presets';
 import type { TextureSourceManifest } from './texture-source-manifest';
@@ -85,11 +86,16 @@ async function readSourceFiles(
         const url = file.url.startsWith('/')
           ? new URL(file.url, globalThis.location.origin).href
           : file.url;
+        const direct = publicTextureImage(file.directUrl);
         images[index] = {
           name: file.name,
-          bytes: await downloadPreviewAsset(url, (address) =>
-            downloadMaterialFile(address, onChunk)
-          ),
+          bytes: direct
+            ? await downloadMaterialFile(direct, onChunk, true).catch(() =>
+                downloadMaterialFile(url, onChunk)
+              )
+            : await downloadPreviewAsset(url, (address) =>
+                downloadMaterialFile(address, onChunk)
+              ),
         };
       }
     })
@@ -292,13 +298,7 @@ export async function readSourceMaterial(
   } else {
     if (!manifest.files?.length)
       throw new Error(`Material ${asset} has no complete source-file list.`);
-    sourceImages.push(
-      ...(await readSourceFiles(
-        manifest.files,
-        defaultMaterial ? 5 : 3,
-        onChunk
-      ))
-    );
+    sourceImages.push(...(await readSourceFiles(manifest.files, 5, onChunk)));
   }
   for (const source of sourceImages) {
     const filename = safeImageName(source.name);

@@ -1,6 +1,7 @@
 'use client';
 
 import { GoogleAnalytics as NextGoogleAnalytics } from '@next/third-parties/google';
+import { useEffect, useState } from 'react';
 
 /**
  * Google Analytics
@@ -10,7 +11,10 @@ import { GoogleAnalytics as NextGoogleAnalytics } from '@next/third-parties/goog
  * https://nextjs.org/docs/app/building-your-application/optimizing/third-party-libraries#google-analytics
  */
 export default function GoogleAnalytics() {
-  if (process.env.NODE_ENV !== 'production') {
+  // Avoid preloading the tag ahead of the scripts that make the page interactive.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  if (process.env.NODE_ENV !== 'production' || !mounted) {
     return null;
   }
 

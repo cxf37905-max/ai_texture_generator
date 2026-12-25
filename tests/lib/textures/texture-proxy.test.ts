@@ -13,6 +13,26 @@ vi.mock('@/lib/textures/ambient-material-archive', () => ({
 }));
 
 describe('浏览器按需取图', () => {
+  it('公共图片可直连并有站内备用，普通网盘仍走代理', async () => {
+    for (const asset of [
+      'external-vx_acacia_fence_post',
+      'FantasyCastleStone',
+    ]) {
+      const response = await serveTextureRequest(
+        new Request(`https://textures.example.com/manifest/${asset}?size=2048`),
+        ['manifest', asset]
+      );
+      expect(response.headers.get('cache-control')).toContain('s-maxage=3600');
+      const file = (await response.json()).files[0];
+      expect(file.url).toContain('https://textures.example.com/file-0/');
+      if (asset === 'FantasyCastleStone')
+        expect(file.directUrl).toBeUndefined();
+      else
+        expect(file.directUrl).toMatch(
+          /^https:\/\/raw\.githubusercontent\.com\/Null-MC\/Textureless\//
+        );
+    }
+  });
   it.each([
     [
       'https://acg-download.struffelproductions.com/file/ambientCG-Web/download/id/Chipboard001_2K-PNG.zip',

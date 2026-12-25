@@ -5,12 +5,14 @@ import {
 } from './texture-source-manifest';
 import type { TextureChannel } from './material-presets';
 import type { SourceMaterialFile } from './source-material-maps';
+import { publicTextureImage } from './public-texture-url';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
   'Access-Control-Expose-Headers': 'Content-Type, Content-Length',
 };
+const publicCache = 'public, max-age=3600, s-maxage=3600';
 // Only expose public ambientCG archives. Keep the proxy URL for other
 // providers and for browsers that cannot reach the download host.
 async function ambientDownload(url: string) {
@@ -101,6 +103,7 @@ export async function serveTextureRequest(request: Request, path: string[]) {
                 (file, index) =>
                   ({
                     name: file.name,
+                    directUrl: publicTextureImage(file.url),
                     url: address(`file-${index}`),
                   }) satisfies SourceMaterialFile
               ),
@@ -114,7 +117,7 @@ export async function serveTextureRequest(request: Request, path: string[]) {
                 },
               }),
             },
-        { headers: { ...corsHeaders, 'Cache-Control': 'public, max-age=3600' } }
+        { headers: { ...corsHeaders, 'Cache-Control': publicCache } }
       );
     const image =
       manifest.kind === 'images'
@@ -174,7 +177,7 @@ export async function serveTextureRequest(request: Request, path: string[]) {
       headers: {
         ...corsHeaders,
         'Content-Type': contentType,
-        'Cache-Control': 'public, max-age=3600',
+        'Cache-Control': publicCache,
         'X-Content-Type-Options': 'nosniff',
       },
     });
