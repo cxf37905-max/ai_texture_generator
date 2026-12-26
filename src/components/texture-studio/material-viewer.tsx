@@ -21,6 +21,15 @@ import type { PreviewMessage } from './material-viewer.worker';
 import models from '@/lib/textures/catalog/prepared-models.json';
 import { startPreviewDownloads } from '@/lib/textures/preview-download';
 
+export function PreviewLoading({ percent = 0 }: { percent?: number }) {
+  return (
+    <output className="viewer-loading">
+      <span className="loading-orb" aria-hidden="true" />
+      <span>Generating… {Math.min(percent, 99)}%</span>
+    </output>
+  );
+}
+
 interface ViewerProps {
   result: TexturePreview | null;
   settings: MaterialSettings;
@@ -479,18 +488,7 @@ export default function MaterialViewer({
           </button>
         </div>
       ) : waiting ? (
-        <output className="viewer-loading">
-          <span className="loading-orb" />
-          <span>
-            {!loading
-              ? 'Loading model and lighting…'
-              : downloadPercent === null
-                ? 'Loading textures…'
-                : downloadPercent === 100
-                  ? 'Textures downloaded 100% · Preparing preview…'
-                  : `Loading textures… ${downloadPercent}%`}
-          </span>
-        </output>
+        <PreviewLoading percent={loading ? (downloadPercent ?? 0) : 99} />
       ) : null}
     </div>
   );

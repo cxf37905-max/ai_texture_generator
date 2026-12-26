@@ -47,7 +47,7 @@ import {
   takeTextureLoginDraft,
   type TextureLoginDraft,
 } from '@/lib/textures/texture-login-draft';
-import MaterialViewer from './material-viewer';
+import MaterialViewer, { PreviewLoading } from './material-viewer';
 import { TextureExportSelect } from './texture-export-select';
 import { TextureLibrary } from './texture-library';
 import { TextureMapPreview } from './texture-map-preview';
@@ -476,10 +476,7 @@ export default function TextureStudio({
                 className={`three-stage ${view === '2d' || waitingForAiPreview ? 'stage-hidden' : ''}`}
               >
                 {!previewEnabled ? (
-                  <output className="viewer-loading">
-                    <span className="loading-orb" aria-hidden="true" />
-                    <span>Loading 3D preview…</span>
-                  </output>
+                  <PreviewLoading />
                 ) : error ? null : (
                   <MaterialViewer
                     downloadPercent={downloadPercent}
